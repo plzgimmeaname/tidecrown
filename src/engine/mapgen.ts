@@ -1,6 +1,6 @@
 import { MAP_SIZES, TRIBES } from './data';
 import { Rng } from './rng';
-import type { GameSetup, Terrain, Tile } from './types';
+import type { GameSetup, Resource, TechId, Terrain, Tile } from './types';
 
 export const xy = (i: number, size: number): [number, number] => [i % size, Math.floor(i / size)];
 export const dist = (a: number, b: number, size: number): number => {
@@ -24,33 +24,65 @@ export function around(i: number, r: number, size: number, self = false): number
 
 const WATER = { dry: 0.05, lakes: 0.22, continents: 0.42, archipelago: 0.6 } as const;
 
+type Zone = 'temperate' | 'desert' | 'snow' | 'marsh' | 'highland';
+/** Share of the map each climate gives to each kind of region. */
+const CLIMATES: Record<GameSetup['climate'], Partial<Record<Zone, number>>> = {
+  mixed: { snow: 0.17, temperate: 0.32, highland: 0.15, marsh: 0.15, desert: 0.21 },
+  temperate: { temperate: 0.8, highland: 0.12, marsh: 0.08 },
+  arid: { desert: 0.62, highland: 0.2, temperate: 0.18 },
+  frozen: { snow: 0.68, highland: 0.14, temperate: 0.18 },
+  wetlands: { marsh: 0.56, temperate: 0.34, highland: 0.1 },
+};
+const ZONES: Record<Zone, [Terrain, number][]> = {
+  temperate: [['field', 0.55], ['forest', 0.3], ['mountain', 0.11], ['hills', 0.04]],
+  desert: [['desert', 0.76], ['hills', 0.13], ['mountain', 0.06], ['field', 0.05]],
+  snow: [['snow', 0.68], ['forest', 0.17], ['mountain', 0.15]],
+  marsh: [['marsh', 0.62], ['forest', 0.2], ['field', 0.18]],
+  highland: [['hills', 0.55], ['mountain', 0.25], ['field', 0.12], ['forest', 0.08]],
+};
+const RESOURCES: Partial<Record<Terrain, [Resource, number][]>> = {
+  field: [['grain', 0.22], ['berries', 0.18]],
+  forest: [['game', 0.45]],
+  mountain: [['ore', 0.5]],
+  hills: [['stone', 0.35], ['ore', 0.15]],
+  desert: [['spice', 0.3]],
+  marsh: [['reeds', 0.4]],
+  snow: [['furs', 0.32]],
+  shallow: [['shoals', 0.3], ['pearls', 0.1]],
+  ocean: [['shoals', 0.08]],
+};
+const START_RESOURCE: Partial<Record<TechId, Tile>> = {
+  trapping: { t: 'forest', r: 'game' }, delving: { t: 'mountain', r: 'ore' },
+};
+
+function smooth(values: number[], size: number, passes: number): number[] {
+  for (let pass = 0; pass < passes; pass++) {
+    values = values.map((v, i) => {
+      const ns = around(i, 1, size);
+      return (v * 2 + ns.reduce((s, j) => s + values[j]!, 0)) / (ns.length + 2);
+    });
+  }
+  return values;
+}
+
 export function generateMap(setup: GameSetup, rng: Rng): { size: number; tiles: Tile[]; capitals: number[] } {
   const size = MAP_SIZES[setup.mapSize];
   const n = size * size;
+  const all = Array.from({ length: n }, (_, i) => i);
 
   // Smoothed noise gives the elevation; the lowest share becomes water.
-  let height = Array.from({ length: n }, () => rng.next());
-  for (let pass = 0; pass < 2; pass++) {
-    height = height.map((h, i) => {
-      const ns = around(i, 1, size);
-      return (h * 2 + ns.reduce((s, j) => s + height[j]!, 0)) / (ns.length + 2);
-    });
-  }
+  const height = smooth(all.map(() => rng.next()), size, 2);
   const level = [...height].sort((a, b) => a - b)[Math.floor(n * WATER[setup.mapType])]!;
   const land = height.map((h) => h >= level);
 
   // Capitals: spread out by repeatedly taking the farthest candidate.
-  const margin = 2;
-  const candidates: number[] = [];
-  for (let i = 0; i < n; i++) {
+  const candidates = rng.shuffle(all.filter((i) => {
     const [x, y] = xy(i, size);
-    if (x >= margin - 1 && y >= margin - 1 && x <= size - margin && y <= size - margin) candidates.push(i);
-  }
-  rng.shuffle(candidates);
-  const capitals: number[] = [];
+    return x >= 1 && y >= 1 && x <= size - 2 && y <= size - 2;
+  }));
   const onLand = candidates.filter((i) => land[i]);
   const pool = onLand.length >= setup.players.length * 4 ? onLand : candidates;
-  capitals.push(pool[0]!);
+  const capitals = [pool[0]!];
   while (capitals.length < setup.players.length) {
     let best = pool[0]!;
     let score = -1;
@@ -65,57 +97,57 @@ export function generateMap(setup: GameSetup, rng: Rng): { size: number; tiles: 
     for (const j of around(c, 1, size)) if (rng.chance(0.8)) land[j] = true;
   }
 
-  const tiles: Tile[] = land.map((isLand, i) => {
-    if (!isLand) {
+  // A second, smoother noise field carves the land into climate regions.
+  const region = smooth(all.map(() => rng.next()), size, 4);
+  const rank = new Array<number>(n);
+  all.slice().sort((a, b) => region[a]! - region[b]!).forEach((i, order) => { rank[i] = order / n; });
+  const zones = Object.entries(CLIMATES[setup.climate]) as [Zone, number][];
+  const zoneOf = (i: number) => {
+    let sum = 0;
+    for (const [zone, share] of zones) if (rank[i]! < (sum += share)) return zone;
+    return zones[zones.length - 1]![0];
+  };
+
+  const tiles: Tile[] = all.map((i) => {
+    if (!land[i]) {
       const coastal = around(i, 1, size).some((j) => land[j]);
       return { t: (coastal ? 'shallow' : 'ocean') as Terrain };
     }
-    return { t: 'field' as Terrain };
+    // Terrain follows the region, nudged by the nearest tribe's tastes and homeland.
+    const near = capitals.reduce((b, c, p) => (dist(i, c, size) < dist(i, capitals[b]!, size) ? p : b), 0);
+    const tribe = TRIBES[setup.players[near]!.tribe];
+    if (tribe.home && dist(i, capitals[near]!, size) <= 3 && rng.chance(0.55)) return { t: tribe.home };
+    return { t: rng.weighted(ZONES[zoneOf(i)].map(([t, w]) => [t, w * (tribe.bias[t] ?? 1)] as const)) };
   });
-
-  // Land terrain and resources follow the nearest capital's tribe.
-  for (let i = 0; i < n; i++) {
-    const tile = tiles[i]!;
-    const owner = capitals.reduce((b, c, p) => (dist(i, c, size) < dist(i, capitals[b]!, size) ? p : b), 0);
-    const tribe = TRIBES[setup.players[owner]!.tribe];
-    if (tile.t === 'field') {
-      const roll = rng.next();
-      const m = 0.14 * (tribe.bias.mountain ?? 1);
-      const f = 0.28 * (tribe.bias.forest ?? 1);
-      tile.t = roll < m ? 'mountain' : roll < m + f ? 'forest' : 'field';
+  for (const tile of tiles) {
+    let roll = rng.next();
+    for (const [resource, share] of RESOURCES[tile.t] ?? []) {
+      if ((roll -= share) < 0) { tile.r = resource; break; }
     }
-    if (tile.t === 'field' && rng.chance(0.4)) tile.r = rng.chance(0.55) ? 'grain' : 'berries';
-    else if (tile.t === 'forest' && rng.chance(0.45)) tile.r = 'game';
-    else if (tile.t === 'mountain' && rng.chance(0.5)) tile.r = 'ore';
-    else if (tile.t === 'shallow' && rng.chance(0.4)) tile.r = rng.chance(0.75) ? 'shoals' : 'pearls';
-    else if (tile.t === 'ocean' && rng.chance(0.08)) tile.r = 'shoals';
   }
 
   // Each capital starts on open ground with two easy population sources.
   for (const [p, c] of capitals.entries()) {
-    tiles[c] = { t: 'field' };
+    const tribe = TRIBES[setup.players[p]!.tribe];
+    tiles[c] = { t: tribe.home === 'desert' || tribe.home === 'snow' ? tribe.home : 'field' };
     const near = rng.shuffle(around(c, 1, size).filter((j) => tiles[j]!.t !== 'shallow' && tiles[j]!.t !== 'ocean'));
-    const start = TRIBES[setup.players[p]!.tribe].tech;
-    const want: Tile = start === 'trapping' ? { t: 'forest', r: 'game' }
-      : start === 'delving' ? { t: 'mountain', r: 'ore' }
-      : { t: 'field', r: 'berries' };
+    const want = START_RESOURCE[tribe.tech] ?? { t: 'field', r: 'berries' };
     for (const j of near.slice(0, 2)) tiles[j] = { ...want };
-    if (start === 'netting') {
+    if (tribe.tech === 'netting') {
       for (const j of rng.shuffle(around(c, 1, size)).slice(0, 2)) tiles[j] = { t: 'shallow', r: 'shoals' };
     }
   }
 
   // Villages and ruins, kept apart from capitals and each other.
   const taken = [...capitals];
-  const spots = rng.shuffle(Array.from({ length: n }, (_, i) => i)
-    .filter((i) => { const [x, y] = xy(i, size); return x > 0 && y > 0 && x < size - 1 && y < size - 1; }));
+  const spots = rng.shuffle(all.filter((i) => { const [x, y] = xy(i, size); return x > 0 && y > 0 && x < size - 1 && y < size - 1; }));
   const villages = Math.max(setup.players.length * 2, Math.round(n / 24));
   let placed = 0;
   for (const i of spots) {
     if (placed >= villages) break;
-    const tile = tiles[i]!;
-    if ((tile.t !== 'field' && tile.t !== 'forest') || taken.some((k) => dist(i, k, size) < 3)) continue;
-    tiles[i] = { t: 'field', village: true };
+    const t = tiles[i]!.t;
+    if (t === 'mountain' || t === 'shallow' || t === 'ocean' || taken.some((k) => dist(i, k, size) < 3)) continue;
+    tiles[i] = { t: t === 'desert' || t === 'snow' ? t : 'field', village: true };
     taken.push(i);
     placed++;
   }

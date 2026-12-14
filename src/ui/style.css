@@ -150,3 +150,4 @@ label { display: grid; gap: .2em; font-weight: 600; font-size: .9rem; }
 }
 .pill { display: inline-flex; gap: 5px; align-items: center; }
 .pill .icon { width: 16px; height: 16px; }
+.seat .perk { grid-column: 2 / -1; font-size: .72rem; opacity: .75; margin-top: -4px; }

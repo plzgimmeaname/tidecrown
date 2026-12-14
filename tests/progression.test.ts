@@ -4,7 +4,7 @@ import { applyAction, incomeExtras, newGame, techCost, trainable } from '../src/
 import type { GameSetup, GameState, TechId } from '../src/engine/types';
 
 const setup: GameSetup = {
-  seed: 11, mode: 'endless', difficulty: 'normal', mapSize: 'small', mapType: 'lakes',
+  seed: 11, mode: 'endless', difficulty: 'normal', mapSize: 'small', mapType: 'lakes', climate: 'mixed',
   players: [{ tribe: 'corran', bot: false, name: 'A' }, { tribe: 'orrin', bot: true, name: 'B' }],
 };
 
@@ -42,7 +42,7 @@ describe('tech tree and ages', () => {
     expect(techCost(start, 0, 'irrigation')).toBeGreaterThan(techCost(start, 0, 'granaries') + 5);
     let s = start;
     const ages: number[] = [];
-    for (const tech of ['foraging', 'cultivation', 'granaries'] as const) {
+    for (const tech of ['foraging', 'cultivation', 'granaries', 'herbalism'] as const) {
       s.players[0]!.coins = 100;
       const r = applyAction(s, { type: 'research', tech });
       for (const e of r.events) if (e.k === 'age') ages.push(e.age);

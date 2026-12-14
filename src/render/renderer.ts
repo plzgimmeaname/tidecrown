@@ -1,6 +1,6 @@
-import { TRIBES } from '../engine/data';
+import { TRIBES, UNITS } from '../engine/data';
 import { around, xy } from '../engine/mapgen';
-import { cityAt, cityById, isWater, maxHp, ownerOf, visibleTiles } from '../engine/rules';
+import { cityAt, cityById, isWater, maxHp, ownerOf } from '../engine/rules';
 import type { GameEvent, GameState, Unit, UnitType } from '../engine/types';
 import * as art from './sprites';
 import { TH, TW, type Ctx } from './sprites';
@@ -23,9 +23,6 @@ export class Renderer {
   private goal: [number, number] | null = null;
   private state: GameState | null = null;
   private viewer = 0;
-  private visible: boolean[] = [];
-  private known: boolean[] = [];
-  private revealed = new Map<number, number>();
   private popped = new Map<number, number>();
   private order: number[] = [];
   overlay: Overlay = { selected: null, moves: [], attacks: [] };
@@ -63,20 +60,13 @@ export class Renderer {
     const fresh = !this.state || this.state.size !== state.size || this.state.setup.seed !== state.setup.seed || this.viewer !== viewer;
     this.state = state;
     this.viewer = viewer;
-    this.visible = visibleTiles(state, viewer);
-    const explored = state.players[viewer]!.explored;
     if (fresh) {
-      this.revealed.clear();
       this.popped.clear();
       this.walks = []; this.strikes = []; this.ghosts = []; this.floaters = []; this.particles = [];
       this.order = Array.from({ length: state.size * state.size }, (_, i) => i).sort((a, b) => {
         const [ax, ay] = xy(a, state.size); const [bx, by] = xy(b, state.size); return ax + ay - bx - by || ax - bx;
       });
-    } else {
-      const now = performance.now();
-      explored.forEach((seen, i) => { if (seen && !this.known[i]) this.revealed.set(i, now); });
     }
-    this.known = [...explored];
   }
 
   /** World position of a tile centre. */
@@ -115,7 +105,7 @@ export class Renderer {
     return x >= 0 && y >= 0 && x < s.size && y < s.size ? y * s.size + x : null;
   }
 
-  zoomBy(factor: number) { this.zoom = Math.max(0.4, Math.min(2.6, this.zoom * factor)); }
+  zoomBy(factor: number) { this.zoom = Math.max(0.2, Math.min(2.6, this.zoom * factor)); }
 
   private bindInput() {
     const pointers = new Map<number, { x: number; y: number }>();
@@ -173,14 +163,13 @@ export class Renderer {
     }
   }
 
-  /** Queue animations for what the viewer can see; returns how long they run. */
+  /** Queue animations for a batch of events; returns how long they run. */
   play(events: GameEvent[]): number {
     const now = performance.now();
     let cursor = 0;
     let length = 0;
     for (const e of events) {
       if (e.k === 'attack') {
-        if (!this.visible[e.from] && !this.visible[e.to]) continue;
         const target = this.state!.units.find((u) => u.at === e.to)?.id ?? null;
         this.strikes.push({ unit: e.unit, from: e.from, to: e.to, start: now, ranged: e.ranged, target });
         this.floaters.push({ at: e.to, text: `-${e.dmg}`, color: '#ff6b5e', start: now + STRIKE / 2 });
@@ -189,18 +178,16 @@ export class Renderer {
         cursor = STRIKE;
       } else if (e.k === 'move') {
         const points = [e.from, ...e.path];
-        if (!points.some((p) => this.visible[p])) continue;
         const dur = 190 * e.path.length;
         this.walks.push({ unit: e.unit, points, start: now + cursor, dur });
         length = Math.max(length, cursor + dur);
       } else if (e.k === 'die') {
-        if (!this.visible[e.at]) continue;
         const fall = now + (cursor ? STRIKE / 2 : 0);
         this.ghosts.push({ id: e.unit, type: e.type, owner: e.owner, at: e.at, fall });
         this.burst(e.at, ['#e8ecf5', '#aab3c8', '#fff'], 16, false, fall - now);
-      } else if (e.k === 'float' && this.visible[e.at]) {
+      } else if (e.k === 'float') {
         this.floaters.push({ at: e.at, text: e.text, color: '#ffe27a', start: now });
-      } else if (e.k === 'fx' && this.visible[e.at]) {
+      } else if (e.k === 'fx') {
         if (e.fx !== 'heal') this.popped.set(e.at, now);
         const colors = e.fx === 'build' ? ['#d8c49a', '#a98a62', '#fff1c9'] : e.fx === 'heal' ? ['#8ff0a0', '#e6ffe9'] : ['#ffd766', '#fff', '#8ff0ff'];
         this.burst(e.at, colors, e.fx === 'build' ? 14 : 26, e.fx !== 'build');
@@ -225,7 +212,6 @@ export class Renderer {
     const s = this.state;
     if (!s) return;
     const clock = this.still ? 0 : t;
-    const me = s.players[this.viewer]!;
     const W = this.canvas.clientWidth;
     const H = this.canvas.clientHeight;
     const z = this.zoom;
@@ -236,44 +222,34 @@ export class Renderer {
       const [sx, sy] = this.tileToScreen(i);
       return sx > -TW * z && sx < W + TW * z && sy > -TH * z * 2 && sy < H + TH * z * 3;
     });
-    for (const i of drawn) this.ground(i, clock, me.explored[i]!);
+    for (const i of drawn) this.ground(i, clock);
     this.highlights(clock);
 
     this.walks = this.walks.filter((w) => t < w.start + w.dur);
     this.strikes = this.strikes.filter((k) => t < k.start + STRIKE);
     this.ghosts = this.ghosts.filter((g) => t < g.fall + 450);
-    for (const i of drawn) if (me.explored[i]) this.objects(i, t, clock);
+    for (const i of drawn) this.objects(i, t, clock);
     for (const w of this.walks) this.walking(w, t, clock);
     for (const k of this.strikes) if (k.ranged) this.projectile(k, t);
     this.sky(clock);
 
-    for (const city of s.cities) if (me.explored[city.at]) this.banner(...this.world(city.at), city.id);
+    for (const city of s.cities) this.banner(...this.world(city.at), city.id);
     this.markers(clock);
     this.effects(t, dt);
     this.drawMinimap();
   }
 
-  private ground(i: number, t: number, explored: boolean) {
+  private ground(i: number, t: number) {
     const c = this.c;
     const s = this.state!;
     const tile = s.tiles[i]!;
     const [x, y] = this.world(i);
     const hw = TW / 2;
     const hh = TH / 2;
-    const fade = this.revealed.has(i) ? Math.min(1, (performance.now() - this.revealed.get(i)!) / 700) : 1;
     c.save();
     c.translate(x, y);
-    if (!explored || fade < 1) {
-      const drift = Math.sin(t / 1600 + i) * 3;
-      art.poly(c, [0, -hh, hw, 0, 0, hh, -hw, 0], '#192a45', '#243a5e', 1);
-      art.disc(c, -14 + drift, 2, 26, 12, 'rgba(120,145,190,.16)');
-      art.disc(c, 14 - drift, -6, 20, 10, 'rgba(140,165,205,.13)');
-      art.disc(c, drift, 8, 16, 7, 'rgba(100,125,170,.14)');
-    }
-    if (!explored) { c.restore(); return; }
-    c.globalAlpha = fade;
     const water = isWater(tile);
-    c.translate(0, this.lift(i) - (1 - fade) * 14);
+    c.translate(0, this.lift(i));
     art.ground(c, tile.t, i % 5);
     if (water) this.water(i, t);
 
@@ -352,14 +328,16 @@ export class Renderer {
     c.translate(x, y + this.lift(i));
     const city = cityAt(s, i);
     if (tile.t === 'mountain') art.mountain(c, i % 3, tile.r === 'ore' && !tile.b);
+    art.feature(c, tile.t, i % 3, !!(tile.r || tile.b || tile.village || tile.ruin || tile.monument || city || tile.road), t);
     if (tile.t === 'forest') {
       const spots = tile.r || tile.b ? [[-33, -1], [-12, -17], [27, -9]] : [[-10, -15], [-31, 2], [24, -4], [4, 13]];
       spots.forEach(([tx, ty], k) => {
-        const kind = (Math.floor(i / 7) + (k % 4 === 0 ? 1 : 0)) % 3;
+        const snowy = around(i, 1, s.size).some((j) => s.tiles[j]!.t === 'snow');
+        const kind = snowy ? 3 : (Math.floor(i / 7) + (k % 4 === 0 ? 1 : 0)) % 3;
         art.tree(c, tx!, ty!, 0.72 + ((i + k) % 3) * 0.1, kind, Math.sin(t / 900 + i + k) * 0.035);
       });
     }
-    if (tile.r && tile.r !== 'ore') art.resource(c, tile.r, t);
+    if (tile.r && !(tile.r === 'ore' && tile.t === 'mountain')) art.resource(c, tile.r, t);
     const pop = this.popped.get(i);
     if (pop !== undefined) {
       const p = Math.min(1, (now - pop) / 420);
@@ -386,7 +364,7 @@ export class Renderer {
       c.restore();
     }
     const u = s.units.find((v) => v.at === i);
-    if (u && !this.walks.some((w) => w.unit === u.id) && this.shown(u.owner, i, u.type === 'shade')) {
+    if (u && !this.walks.some((w) => w.unit === u.id) && this.shown(u, i)) {
       let ux = x;
       let uy = y + this.lift(i) + (city ? 16 : 0);
       let swing = 0;
@@ -442,21 +420,13 @@ export class Renderer {
     }
   }
 
-  /** Cloud shadows and a few birds drifting over the known map. */
+  /** A few birds drifting over the map. */
   private sky(t: number) {
     if (this.still) return;
     const c = this.c;
     const s = this.state!;
     const spanX = s.size * TW;
     const spanY = s.size * TH;
-    for (let i = 0; i < 4; i++) {
-      const x = ((t * 0.012 + i * spanX * 0.31) % (spanX * 1.3)) - spanX * 0.65;
-      const y = ((i * 0.27 + 0.1) % 1) * spanY;
-      c.fillStyle = 'rgba(12,26,50,.09)';
-      for (const [dx, dy, r] of [[0, 0, 70], [52, 8, 48], [-55, 12, 44]] as const) {
-        c.beginPath(); c.ellipse(x + dx, y + dy, r, r * 0.45, 0, 0, Math.PI * 2); c.fill();
-      }
-    }
     const bx = ((t * 0.035) % (spanX * 1.6)) - spanX * 0.8;
     const by = spanY * 0.3 + Math.sin(t / 2600) * 60;
     for (let i = 0; i < 3; i++) {
@@ -467,11 +437,11 @@ export class Renderer {
     }
   }
 
-  private shown(owner: number, at: number, stealthy: boolean) {
-    if (owner === this.viewer) return true;
-    if (!this.visible[at]) return false;
+  /** Stealthy units stay hidden from others until one of theirs is adjacent. */
+  private shown(u: Unit, at: number) {
     const s = this.state!;
-    return !stealthy || around(at, 1, s.size).some((j) => s.units.some((u) => u.owner === this.viewer && u.at === j));
+    if (u.owner === this.viewer || !UNITS[u.type].skills.includes('stealth')) return true;
+    return around(at, 1, s.size).some((j) => s.units.some((v) => v.owner === this.viewer && v.at === j));
   }
 
   private banner(x: number, y: number, id: number) {
@@ -508,7 +478,7 @@ export class Renderer {
     c.translate(x, y);
     const spent = u.owner === s.current && u.owner === this.viewer && (u.done || (u.moved && u.attacked));
     if (spent) c.globalAlpha = 0.72;
-    if (u.type === 'shade') c.globalAlpha *= 0.75;
+    if (UNITS[u.type].skills.includes('stealth')) c.globalAlpha *= 0.75;
     const facing = this.facing.get(u.id) ?? (u.owner % 2 ? -1 : 1);
     art.unit(c, u.type, tribe.color, tribe.dark, { t, seed: u.id, walking, facing, swing });
     c.globalAlpha = 1;
@@ -620,18 +590,17 @@ export class Renderer {
     c.clearRect(0, 0, W, H);
     const w = W / s.size / 2;
     const h = H / s.size / 2;
-    const me = s.players[this.viewer]!;
-    const fills: Record<string, string> = { field: '#93c464', forest: '#4f9358', mountain: '#9a9db0', shallow: '#45aac4', ocean: '#1f618c' };
+    const fills: Record<string, string> = { field: '#93c464', forest: '#4f9358', mountain: '#9a9db0', hills: '#8fae54', desert: '#e8c478', marsh: '#66804f', snow: '#e9f1fb', shallow: '#45aac4', ocean: '#1f618c' };
     for (let i = 0; i < s.tiles.length; i++) {
       const [x, y] = xy(i, s.size);
       const cx = W / 2 + (x - y) * w;
       const cy = (x + y + 1) * h;
       const owner = ownerOf(s, i);
-      const fill = !me.explored[i] ? '#22344f' : owner !== null ? TRIBES[s.players[owner]!.tribe].color : fills[s.tiles[i]!.t]!;
+      const fill = owner !== null ? TRIBES[s.players[owner]!.tribe].color : fills[s.tiles[i]!.t]!;
       art.poly(c, [cx, cy - h - 0.4, cx + w + 0.4, cy, cx, cy + h + 0.4, cx - w - 0.4, cy], fill);
       const u = s.units.find((v) => v.at === i);
-      if (cityAt(s, i) && me.explored[i]) art.disc(c, cx, cy, w * 0.9, w * 0.9, '#fff', '#14233a', 1);
-      else if (u && this.shown(u.owner, i, u.type === 'shade')) art.disc(c, cx, cy, w * 0.6, w * 0.6, TRIBES[s.players[u.owner]!.tribe].color, '#fff', 1);
+      if (cityAt(s, i)) art.disc(c, cx, cy, w * 0.9, w * 0.9, '#fff', '#14233a', 1);
+      else if (u && this.shown(u, i)) art.disc(c, cx, cy, w * 0.6, w * 0.6, TRIBES[s.players[u.owner]!.tribe].color, '#fff', 1);
     }
     // viewport outline
     const vw = (this.canvas.clientWidth / this.zoom / (s.size * TW)) * W;

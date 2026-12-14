@@ -3,13 +3,13 @@ import { around, dist, generateMap } from './mapgen';
 import { Rng } from './rng';
 import type {
   Action, BuildKind, Building, City, GameEvent, GameSetup, GameState, Monument, Player, Reward,
-  TechId, TerraKind, Tile, Unit, UnitType,
+  Resource, TechId, TerraKind, Terrain, Tile, Unit, UnitType,
 } from './types';
 
 export const clone = <T>(v: T): T => structuredClone(v);
 const has = (p: Player, t: TechId) => p.techs.includes(t);
 export const skill = (u: Unit, s: (typeof UNITS)[UnitType]['skills'][number]) => UNITS[u.type].skills.includes(s);
-export const maxHp = (u: Unit) => (u.type === 'ferry' && u.cargo ? UNITS[u.cargo].hp : UNITS[u.type].hp) + (u.veteran ? 5 : 0) + (u.hardy ? 3 : 0);
+export const maxHp = (u: Unit) => (u.type === 'ferry' && u.cargo ? UNITS[u.cargo].hp : UNITS[u.type].hp) + (u.veteran ? 5 : 0) + (u.bonus ?? 0);
 export const unitAt = (s: GameState, i: number) => s.units.find((u) => u.at === i);
 export const cityAt = (s: GameState, i: number) => s.cities.find((c) => c.at === i);
 export const cityById = (s: GameState, id: number | undefined) => s.cities.find((c) => c.id === id);
@@ -25,8 +25,8 @@ export function newGame(setup: GameSetup): GameState {
   const s: GameState = {
     setup, rng: rng.state, turn: 1, current: 0, size: map.size, tiles: map.tiles,
     players: setup.players.map((p, id) => ({
-      id, tribe: p.tribe, name: p.name, bot: p.bot, alive: true, coins: 5, techs: [TRIBES[p.tribe].tech],
-      explored: new Array(map.size * map.size).fill(false), met: [], kills: 0, peace: [], offers: [], embassy: [],
+      id, tribe: p.tribe, name: p.name, bot: p.bot, alive: true, coins: 5 + (TRIBES[p.tribe].coins ?? 0), techs: [TRIBES[p.tribe].tech],
+      kills: 0, peace: [], offers: [], embassy: [],
       peaceTurns: 0, monuments: [],
     })),
     units: [], cities: [], nextId: 1, over: false, winner: null,
@@ -36,7 +36,6 @@ export function newGame(setup: GameSetup): GameState {
     const extra = TRIBES[p.tribe].extra?.[0];
     spawn(s, extra ?? replaced(p, 'militia'), p.id, city.at, city.id, false);
   }
-  for (const p of s.players) reveal(s, p.id);
   return s;
 }
 
@@ -70,37 +69,11 @@ function spawn(s: GameState, type: UnitType, owner: number, at: number, home: nu
     id: s.nextId++, type, owner, at, hp: UNITS[type].hp, kills: 0, veteran: false, home,
     moved: done, attacked: done, done,
   };
-  if (ageOf(s.players[owner]!.techs.length) >= 3) { unit.hardy = true; unit.hp += 3; }
+  const p = s.players[owner]!;
+  const bonus = (TRIBES[p.tribe].hp ?? 0) + (ageOf(p.techs.length) >= 3 ? 3 : 0);
+  if (bonus) { unit.bonus = bonus; unit.hp += bonus; }
   s.units.push(unit);
   return unit;
-}
-
-// ---------- vision ----------
-export function visibleTiles(s: GameState, player: number): boolean[] {
-  const v = new Array<boolean>(s.size * s.size).fill(false);
-  for (const c of s.cities) {
-    if (c.owner !== player) continue;
-    for (const i of around(c.at, c.radius + 1, s.size, true)) v[i] = true;
-  }
-  for (const u of s.units) {
-    if (u.owner !== player) continue;
-    const r = (skill(u, 'scout') || s.tiles[u.at]!.t === 'mountain' ? 2 : 1) + (has(s.players[player]!, 'cartography') ? 1 : 0);
-    for (const i of around(u.at, r, s.size, true)) v[i] = true;
-  }
-  return v;
-}
-
-function reveal(s: GameState, player: number, extra: number[] = []) {
-  const p = s.players[player]!;
-  const v = visibleTiles(s, player);
-  for (const i of extra) v[i] = true;
-  v.forEach((seen, i) => { if (seen) p.explored[i] = true; });
-  for (const other of [...s.units, ...s.cities]) {
-    if (other.owner === player || !v[other.at] || p.met.includes(other.owner)) continue;
-    p.met.push(other.owner);
-    const q = s.players[other.owner]!;
-    if (!q.met.includes(player)) q.met.push(player);
-  }
 }
 
 // ---------- movement ----------
@@ -111,7 +84,18 @@ export function moveRange(s: GameState, u: Unit): number {
   const onNetwork = !!(s.tiles[u.at]!.road || cityAt(s, u.at));
   return UNITS[u.type].move
     + (skill(u, 'naval') && has(p, 'seamanship') ? 1 : 0)
-    + (!skill(u, 'naval') && !skill(u, 'fly') && onNetwork && has(p, 'logistics') ? 1 : 0);
+    + (!skill(u, 'naval') && !skill(u, 'fly') && onNetwork && has(p, 'logistics') ? 1 : 0)
+    + (s.tiles[u.at]!.t === 'desert' && has(p, 'wayfinding') ? 1 : 0);
+}
+
+const isNative = (p: Player, t: Terrain) => TRIBES[p.tribe].native === t;
+/** Rough ground ends a unit's move unless the tribe knows it. */
+function slows(p: Player, t: Terrain): boolean {
+  if (isNative(p, t)) return false;
+  if (t === 'forest') return !has(p, 'wildbond');
+  if (t === 'hills' || t === 'snow') return !has(p, 'mountaineering');
+  if (t === 'marsh') return !has(p, 'drainage');
+  return t === 'mountain';
 }
 
 /** Reachable destinations for a unit this turn, with the path to each. */
@@ -132,7 +116,6 @@ export function moveTargets(s: GameState, u: Unit): Map<number, number[]> {
     const a = s.tiles[from]!;
     for (const to of around(from, 1, s.size)) {
       const b = s.tiles[to]!;
-      if (!p.explored[to]) continue;
       const other = unitAt(s, to);
       if (other && hostile(s, u.owner, other.owner)) continue;
       const owner = ownerOf(s, to);
@@ -152,15 +135,12 @@ export function moveTargets(s: GameState, u: Unit): Map<number, number[]> {
         else if (embark) stop = true;
         else continue;
       } else {
-        if (b.t === 'mountain') {
-          if (!has(p, 'delving')) continue;
-          stop = true;
-        }
-        if (b.t === 'forest' && !roadStep && !has(p, 'wildbond')) stop = true;
+        if (b.t === 'mountain' && !has(p, 'delving')) continue;
+        if (b.t === 'mountain' || (!roadStep && slows(p, b.t))) stop = true;
       }
       if (!sneaks && around(to, 1, s.size).some((j) => {
         const e = unitAt(s, j);
-        return e && hostile(s, u.owner, e.owner) && p.explored[j];
+        return e && hostile(s, u.owner, e.owner);
       })) stop = true;
       const total = stop ? Math.max(reach, cur.cost + cost) : cur.cost + cost;
       const known = best.get(to);
@@ -180,30 +160,43 @@ export function defenceBonus(s: GameState, u: Unit): number {
   const city = cityAt(s, u.at);
   if (city && city.owner === u.owner && skill(u, 'fortify')) return (city.wall ? 3 : 1.5) + (has(p, 'masonry') ? 1 : 0);
   if (tile.t === 'mountain' && has(p, 'fortification')) return 1.5;
+  if (isNative(p, tile.t)) return 1.5;
+  if (tile.t === 'hills') return 1.3;
+  if (tile.t === 'marsh' && !has(p, 'drainage')) return 0.75;
   if (tile.t === 'forest' && has(p, 'shadecraft')) return 1.5;
   if (isWater(tile) && has(p, 'netting')) return 1.5;
   return 1;
 }
 
+export function attackOf(s: GameState, u: Unit): number {
+  const p = s.players[u.owner]!;
+  const naval = skill(u, 'naval');
+  return UNITS[u.type].atk
+    + (naval && has(p, 'admiralty') ? 1 : 0)
+    + (s.tiles[u.at]!.t === 'forest' && has(p, 'tracking') ? 1 : 0)
+    + (!naval && UNITS[u.type].range === 1 && has(p, 'drill') ? 0.5 : 0);
+}
+export const attackRange = (s: GameState, u: Unit) =>
+  UNITS[u.type].range + (skill(u, 'naval') && UNITS[u.type].atk > 0 && has(s.players[u.owner]!, 'cartography') ? 1 : 0);
+
 export function preview(s: GameState, a: Unit, d: Unit): { dmg: number; ret: number } {
-  const atk = UNITS[a.type].atk;
+  const atk = attackOf(s, a);
   const def = UNITS[d.type].def;
   const af = atk * (a.hp / maxHp(a));
   const df = def * (d.hp / maxHp(d)) * defenceBonus(s, d);
   const total = af + df || 1;
   const dmg = Math.max(1, Math.round((af / total) * atk * 4.6));
   const canRet = dmg < d.hp && !skill(d, 'noRetaliate') && !skill(a, 'noRetaliate') && UNITS[d.type].atk > 0
-    && dist(a.at, d.at, s.size) <= UNITS[d.type].range;
+    && dist(a.at, d.at, s.size) <= attackRange(s, d);
   return { dmg, ret: canRet ? Math.round((df / total) * def * 4.4) : 0 };
 }
 
 export function attackTargets(s: GameState, u: Unit): number[] {
-  const def = UNITS[u.type];
-  if (u.owner !== s.current || u.attacked || !def.atk || s.over) return [];
+  if (u.owner !== s.current || u.attacked || !UNITS[u.type].atk || s.over) return [];
   if (u.moved && !skill(u, 'dash')) return [];
-  const vis = visibleTiles(s, u.owner);
+  const range = attackRange(s, u);
   return s.units
-    .filter((e) => hostile(s, u.owner, e.owner) && vis[e.at] && dist(u.at, e.at, s.size) <= def.range)
+    .filter((e) => hostile(s, u.owner, e.owner) && dist(u.at, e.at, s.size) <= range)
     .filter((e) => !skill(e, 'stealth') || dist(u.at, e.at, s.size) <= 1)
     .map((e) => e.at);
 }
@@ -214,8 +207,14 @@ export function techCost(s: GameState, player: number, tech: TechId): number {
   const tier = TECHS[tech].tier;
   const libraries = s.tiles.filter((t) => t.b === 'library' && cityById(s, t.city)?.owner === player).length;
   const base = 4 + tier * Math.max(1, cities) + (tier >= 4 ? (tier - 3) * 6 : 0);
-  return Math.ceil(base * (1 - Math.min(4, libraries) * 0.1));
+  return Math.ceil(base * (1 - Math.min(4, libraries) * 0.1) * (1 - (TRIBES[s.players[player]!.tribe].cheapTech ?? 0)));
 }
+export const buildCost = (s: GameState, kind: BuildKind) =>
+  Math.max(1, BUILDINGS[kind].cost - (has(s.players[s.current]!, 'engineering') ? 2 : 0));
+export const harvestCost = (s: GameState) => {
+  const p = s.players[s.current]!;
+  return has(p, 'husbandry') || TRIBES[p.tribe].harvest === 1 ? 1 : 2;
+};
 export const canResearch = (s: GameState, tech: TechId) => {
   const p = s.players[s.current]!;
   return !has(p, tech) && TECHS[tech].needs.every((n) => has(p, n)) && p.coins >= techCost(s, p.id, tech);
@@ -250,6 +249,12 @@ export function incomeExtras(s: GameState, player: number): Record<string, numbe
     Stewardship: has(p, 'stewardship') ? Math.floor(count((t) => t.t === 'forest') / 3) : 0,
     Banking: has(p, 'banking') ? Math.min(5, Math.floor(p.coins / 10)) : 0,
     Sovereignty: has(p, 'sovereignty') ? s.cities.filter((c) => c.owner === player).length : 0,
+    Forestry: has(p, 'forestry') ? count((t) => t.b === 'lumberCamp') : 0,
+    Lighthouses: has(p, 'lighthouses') ? count((t) => t.b === 'harbor') : 0,
+    Caravans: has(p, 'caravans') ? s.cities.filter((c) => c.owner === player && c.linked).length : 0,
+    Taxation: has(p, 'taxation') ? s.cities.filter((c) => c.owner === player && c.level >= 3).length : 0,
+    Festivals: has(p, 'festivals') ? count((t) => t.b === 'shrine') + s.cities.reduce((n, c) => n + (c.owner === player ? c.parks : 0), 0) : 0,
+    Tribe: (TRIBES[p.tribe].mineCoin ? count((t) => t.b === 'mine') : 0) + (TRIBES[p.tribe].harborCoin ? count((t) => t.b === 'harbor') : 0),
     Age: (age >= 1 ? 1 : 0) + (age >= 4 ? 3 : 0),
   };
 }
@@ -257,7 +262,7 @@ export function incomeExtras(s: GameState, player: number): Record<string, numbe
 export function score(s: GameState, player: number): number {
   const p = s.players[player]!;
   const cities = s.cities.filter((c) => c.owner === player);
-  return p.explored.filter(Boolean).length * 5
+  return s.tiles.filter((t) => cityById(s, t.city)?.owner === player).length * 20
     + cities.reduce((n, c) => n + 100 + c.level * 50 + c.parks * 250, 0)
     + p.techs.reduce((n, t) => n + TECHS[t].tier * 100, 0)
     + s.units.filter((u) => u.owner === player).reduce((n, u) => n + UNITS[u.type].cost * 5, 0)
@@ -267,6 +272,7 @@ export function score(s: GameState, player: number): number {
 }
 
 export const unitCount = (s: GameState, cityId: number) => s.units.filter((u) => u.home === cityId).length;
+export const unitCap = (s: GameState, city: City) => city.level + 1 + (TRIBES[s.players[city.owner]!.tribe].capacity ?? 0);
 
 export function trainable(s: GameState, city: City): UnitType[] {
   const p = s.players[city.owner]!;
@@ -277,12 +283,14 @@ export function trainable(s: GameState, city: City): UnitType[] {
 
 export function canTrain(s: GameState, city: City, kind: UnitType): boolean {
   const p = s.players[s.current]!;
-  return city.owner === p.id && !unitAt(s, city.at) && unitCount(s, city.id) <= city.level
+  return city.owner === p.id && !unitAt(s, city.at) && unitCount(s, city.id) < unitCap(s, city)
     && p.coins >= UNITS[kind].cost && trainable(s, city).includes(kind);
 }
 
 // ---------- tile actions ----------
-const HARVEST = { berries: 'foraging', game: 'trapping', shoals: 'netting' } as const;
+const HARVEST: Partial<Record<Resource, TechId>> = {
+  berries: 'foraging', game: 'trapping', shoals: 'netting', reeds: 'herbalism', furs: 'furtrade', spice: 'husbandry',
+};
 
 const workable = (s: GameState, at: number) => {
   const e = unitAt(s, at);
@@ -292,12 +300,12 @@ const workable = (s: GameState, at: number) => {
 export function canHarvest(s: GameState, at: number): boolean {
   const t = s.tiles[at]!;
   const p = s.players[s.current]!;
-  return (t.r === 'berries' || t.r === 'game' || t.r === 'shoals') && !t.b && workable(s, at)
-    && has(p, HARVEST[t.r]) && p.coins >= 2;
+  const tech = t.r && HARVEST[t.r];
+  return !!tech && !t.b && workable(s, at) && has(p, tech) && p.coins >= harvestCost(s);
 }
 
 const BOOSTS: Partial<Record<Building, Building[]>> = {
-  granary: ['farm'], sawmill: ['lumberCamp'], forge: ['mine'], market: ['granary', 'sawmill', 'forge', 'harbor'],
+  granary: ['farm', 'orchard', 'plantation', 'stiltFarm'], sawmill: ['lumberCamp', 'trapperPost'], forge: ['mine', 'quarry'], market: ['granary', 'sawmill', 'forge', 'harbor'],
 };
 
 const adjacentLevel = (s: GameState, at: number, kind: Building) =>
@@ -310,11 +318,10 @@ export function canBuild(s: GameState, at: number, kind: BuildKind): boolean {
   const t = s.tiles[at]!;
   const p = s.players[s.current]!;
   const def = BUILDINGS[kind];
-  if (!has(p, def.tech) || p.coins < def.cost || !def.on.includes(t.t) || cityAt(s, at) || t.village || t.ruin) return false;
+  if (!has(p, def.tech) || p.coins < buildCost(s, kind) || !def.on.includes(t.t) || cityAt(s, at) || t.village || t.ruin) return false;
   if (kind === 'road' || kind === 'bridge') {
     const owner = ownerOf(s, at);
     if (t.road || t.bridge || (owner !== null && owner !== p.id)) return false;
-    if (!p.explored[at]) return false;
     if (kind === 'road') return owner === p.id || around(at, 1, s.size).some((j) => s.tiles[j]!.road || cityAt(s, j)?.owner === p.id);
     return around(at, 1, s.size).filter((j) => !isWater(s.tiles[j]!)).length >= 2;
   }
@@ -353,7 +360,7 @@ export function monumentReady(s: GameState, player: number, m: Monument): boolea
 
 export const canMonument = (s: GameState, at: number, m: Monument) => {
   const t = s.tiles[at]!;
-  return t.t === 'field' && !t.b && !t.r && !t.monument && !cityAt(s, at) && !t.village && !t.ruin
+  return (t.t === 'field' || t.t === 'desert' || t.t === 'snow') && !t.b && !t.r && !t.monument && !cityAt(s, at) && !t.village && !t.ruin
     && workable(s, at) && monumentReady(s, s.current, m);
 };
 
@@ -370,7 +377,7 @@ function addPop(s: GameState, city: City, amount: number, events: GameEvent[]) {
 }
 
 export function rewardOptions(level: number): [Reward, Reward] {
-  return level === 2 ? ['workshop', 'scouting'] : level === 3 ? ['rampart', 'treasury']
+  return level === 2 ? ['workshop', 'levy'] : level === 3 ? ['rampart', 'treasury']
     : level === 4 ? ['bloom', 'borderGrowth'] : ['park', 'colossus'];
 }
 
@@ -428,14 +435,16 @@ export const canMend = (s: GameState, u: Unit) =>
   && around(u.at, 1, s.size).some((j) => { const o = unitAt(s, j); return o && o.owner === u.owner && o.hp < maxHp(o); });
 export const canFound = (s: GameState, u: Unit) => {
   const t = s.tiles[u.at]!;
-  return fresh(s, u) && skill(u, 'settle') && t.t === 'field' && !t.ruin && !t.b && !t.monument
+  return fresh(s, u) && skill(u, 'settle') && !['forest', 'mountain', 'marsh', 'shallow', 'ocean'].includes(t.t) && !t.ruin && !t.b && !t.monument
     && s.cities.every((c) => dist(c.at, u.at, s.size) >= 3);
 };
+export const upgradeCost = (s: GameState, player: number, next: UnitType) =>
+  Math.ceil(UNITS[next].cost / (has(s.players[player]!, 'shipwrights') ? 2 : 1));
 export function upgradeTarget(s: GameState, u: Unit): UnitType | null {
   const p = s.players[u.owner]!;
   if (!fresh(s, u) || ownerOf(s, u.at) !== u.owner) return null;
-  const next = u.type === 'ferry' ? replaced(p, 'skiff') : (u.type === 'skiff' || u.type === 'reedSkiff') ? 'dreadhull' : null;
-  if (!next || !has(p, UNITS[next].tech!) || p.coins < UNITS[next].cost) return null;
+  const next = u.type === 'ferry' ? replaced(p, 'skiff') : (u.type === 'skiff' || u.type === 'reedSkiff' || u.type === 'corsair') ? 'dreadhull' : null;
+  if (!next || !has(p, UNITS[next].tech!) || p.coins < upgradeCost(s, u.owner, next)) return null;
   return next;
 }
 
@@ -499,7 +508,6 @@ function beginTurn(s: GameState, events: GameEvent[]) {
   }
   p.peaceTurns = p.peace.length ? p.peaceTurns + 1 : 0;
   for (const u of s.units) if (u.owner === p.id) { u.moved = false; u.attacked = false; u.done = false; }
-  reveal(s, p.id);
   refreshLinks(s, p.id, events);
   events.push({ k: 'sound', name: 'turn' });
 }
@@ -531,11 +539,15 @@ function applyReward(s: GameState, c: City, reward: Reward, events: GameEvent[])
   const p = s.players[c.owner]!;
   switch (reward) {
     case 'workshop': c.workshop = true; break;
-    case 'scouting': reveal(s, p.id, around(c.at, 4, s.size, true)); break;
+    case 'levy': {
+      const at = [c.at, ...around(c.at, 1, s.size)].find((i) => !unitAt(s, i) && !isWater(s.tiles[i]!) && s.tiles[i]!.t !== 'mountain');
+      if (at !== undefined) spawn(s, replaced(p, 'militia'), p.id, at, null, true);
+      break;
+    }
     case 'rampart': c.wall = true; break;
     case 'treasury': p.coins += 6; break;
     case 'bloom': addPop(s, c, 3, events); break;
-    case 'borderGrowth': c.radius = 2; claim(s, c); reveal(s, p.id); refreshBoosts(s, events); break;
+    case 'borderGrowth': c.radius = 2; claim(s, c); refreshBoosts(s, events); break;
     case 'park': c.parks++; break;
     case 'colossus': {
       const at = [c.at, ...around(c.at, 1, s.size)].find((i) => !unitAt(s, i) && !isWater(s.tiles[i]!) && s.tiles[i]!.t !== 'mountain');
@@ -576,8 +588,8 @@ function exploreRuin(s: GameState, u: Unit, rng: Rng, events: GameEvent[]) {
     addPop(s, capital, 3, events);
     text = 'Settlers join your capital';
   } else if (roll === 4) {
-    reveal(s, p.id, around(u.at, 4, s.size, true));
-    text = 'An ancient map';
+    p.coins += 15;
+    text = 'A buried strongbox: +15 coins';
   } else if (roll === 5) {
     u.veteran = true;
     u.hp = maxHp(u);
@@ -658,7 +670,6 @@ export function applyAction(prev: GameState, a: Action): { state: GameState; eve
       }
       u.done = u.moved = u.attacked = true;
       events.push({ k: 'sound', name: 'capture' }, { k: 'fx', at: u.at, fx: 'capture' });
-      reveal(s, p.id);
       refreshBoosts(s, events);
       eliminate(s, events);
       break;
@@ -669,7 +680,6 @@ export function applyAction(prev: GameState, a: Action): { state: GameState; eve
       removeUnit(s, u, events);
       makeCity(s, u.at, u.owner, -1);
       events.push({ k: 'sound', name: 'capture' }, { k: 'fx', at: u.at, fx: 'capture' });
-      reveal(s, p.id);
       break;
     }
     case 'ruin': { const u = unit(); need(canRuin(s, u)); exploreRuin(s, u, rng, events); break; }
@@ -696,7 +706,7 @@ export function applyAction(prev: GameState, a: Action): { state: GameState; eve
     case 'upgrade': {
       const u = unit();
       const next = need(upgradeTarget(s, u));
-      p.coins -= UNITS[next].cost;
+      p.coins -= upgradeCost(s, p.id, next);
       const hurt = maxHp(u) - u.hp;
       u.type = next;
       u.hp = Math.max(1, maxHp(u) - hurt);
@@ -717,7 +727,6 @@ export function applyAction(prev: GameState, a: Action): { state: GameState; eve
       p.coins -= UNITS[a.kind].cost;
       spawn(s, a.kind, p.id, city.at, city.id, true);
       events.push({ k: 'sound', name: 'build' });
-      reveal(s, p.id);
       break;
     }
     case 'research': {
@@ -731,7 +740,7 @@ export function applyAction(prev: GameState, a: Action): { state: GameState; eve
     }
     case 'harvest': {
       need(s.tiles[a.at] && canHarvest(s, a.at));
-      p.coins -= 2;
+      p.coins -= harvestCost(s);
       delete s.tiles[a.at]!.r;
       events.push({ k: 'sound', name: 'build' });
       addPop(s, need(cityById(s, s.tiles[a.at]!.city)), 1, events);
@@ -741,7 +750,7 @@ export function applyAction(prev: GameState, a: Action): { state: GameState; eve
       need(s.tiles[a.at] && Object.hasOwn(BUILDINGS, a.kind) && canBuild(s, a.at, a.kind));
       const def = BUILDINGS[a.kind];
       const t = s.tiles[a.at]!;
-      p.coins -= def.cost;
+      p.coins -= buildCost(s, a.kind);
       if (a.kind === 'road') t.road = true;
       else if (a.kind === 'bridge') t.bridge = true;
       else {
@@ -781,7 +790,7 @@ export function applyAction(prev: GameState, a: Action): { state: GameState; eve
     }
     case 'offerPeace': {
       const q = need(s.players[a.target]);
-      need(has(p, 'envoys') && q.alive && q !== p && p.met.includes(q.id) && !atPeace(s, p.id, q.id) && !q.offers.includes(p.id));
+      need(has(p, 'envoys') && q.alive && q !== p && !atPeace(s, p.id, q.id) && !q.offers.includes(p.id));
       q.offers.push(p.id);
       break;
     }
@@ -831,7 +840,6 @@ export function applyAction(prev: GameState, a: Action): { state: GameState; eve
   }
 
   if (!s.over) {
-    reveal(s, s.current);
     if (s.setup.mode === 'domination') {
       const capitals = s.cities.filter((c) => c.capitalOf >= 0);
       const owners = new Set(capitals.map((c) => c.owner));

@@ -1,15 +1,18 @@
-export type Terrain = 'field' | 'forest' | 'mountain' | 'shallow' | 'ocean';
-export type Resource = 'grain' | 'berries' | 'game' | 'ore' | 'shoals' | 'pearls';
+export type Terrain = 'field' | 'forest' | 'mountain' | 'hills' | 'desert' | 'marsh' | 'snow' | 'shallow' | 'ocean';
+export type Resource = 'grain' | 'berries' | 'game' | 'ore' | 'shoals' | 'pearls' | 'spice' | 'furs' | 'reeds' | 'stone';
 export type Building =
   | 'farm' | 'lumberCamp' | 'mine' | 'harbor' | 'pearlBed'
-  | 'granary' | 'sawmill' | 'forge' | 'market' | 'shrine' | 'library';
+  | 'granary' | 'sawmill' | 'forge' | 'market' | 'shrine' | 'library'
+  | 'plantation' | 'trapperPost' | 'quarry' | 'stiltFarm' | 'orchard' | 'fishery';
 export type BuildKind = Building | 'road' | 'bridge';
 export type TerraKind = 'clear' | 'burn' | 'grow';
 export type Monument = 'hallOfArms' | 'crownSpire' | 'pillarOfAccord' | 'wayfarersArch' | 'silverGate';
 
 export type TribeId =
   | 'ashveil' | 'brindlemoor' | 'corran' | 'saltmere' | 'velmire'
-  | 'orrin' | 'quillan' | 'tharn' | 'skyborne' | 'tidecallers';
+  | 'orrin' | 'quillan' | 'tharn' | 'skyborne' | 'tidecallers'
+  | 'sunscar' | 'rimehold' | 'fenwardens' | 'highmoor' | 'ironvale'
+  | 'blacksail' | 'goldmarch' | 'inkspire' | 'stonefold' | 'thornkin';
 
 export type TechId =
   | 'foraging' | 'cultivation' | 'herbalism' | 'granaries' | 'ceremony'
@@ -18,24 +21,29 @@ export type TechId =
   | 'netting' | 'sailing' | 'pearling' | 'navigation' | 'tidecraft'
   | 'saddlery' | 'roadbuilding' | 'envoys' | 'lancecraft' | 'trade'
   | 'irrigation' | 'medicine' | 'scholarship' | 'fletching' | 'stewardship' | 'deepmining' | 'masonry'
-  | 'blastworks' | 'cartography' | 'seamanship' | 'logistics' | 'banking' | 'chivalry' | 'sovereignty';
+  | 'blastworks' | 'cartography' | 'seamanship' | 'logistics' | 'banking' | 'chivalry' | 'sovereignty'
+  | 'husbandry' | 'orchards' | 'spicecraft' | 'drainage' | 'festivals' | 'furtrade' | 'tracking' | 'forestry'
+  | 'quarrying' | 'mountaineering' | 'engineering' | 'shipwrights' | 'aquaculture' | 'lighthouses' | 'admiralty'
+  | 'wayfinding' | 'taxation' | 'caravans' | 'drill';
 
 export type UnitType =
   | 'militia' | 'bowman' | 'outrider' | 'shieldbearer' | 'blademaster' | 'lancer'
   | 'ballista' | 'shade' | 'mender' | 'settler' | 'colossus'
   | 'ferry' | 'skiff' | 'dreadhull'
   | 'steppeRunner' | 'reedSkiff' | 'stonebrand' | 'lightbearer' | 'kite' | 'tideguard'
-  | 'longbow' | 'grenadier' | 'warden' | 'paragon';
+  | 'longbow' | 'grenadier' | 'warden' | 'paragon'
+  | 'sandrider' | 'frostguard' | 'mirestalker' | 'slinger' | 'ironclad' | 'corsair';
 
 export type Skill =
   | 'dash' | 'escape' | 'persist' | 'fortify' | 'stealth' | 'heal' | 'noRetaliate'
   | 'settle' | 'amphibious' | 'fly' | 'naval' | 'stiff' | 'scout';
 
 export type Reward =
-  | 'workshop' | 'scouting' | 'rampart' | 'treasury' | 'bloom' | 'borderGrowth' | 'park' | 'colossus';
+  | 'workshop' | 'levy' | 'rampart' | 'treasury' | 'bloom' | 'borderGrowth' | 'park' | 'colossus';
 
 export type Difficulty = 'easy' | 'normal' | 'hard' | 'brutal';
-export type MapSize = 'tiny' | 'small' | 'normal' | 'large';
+export type MapSize = 'tiny' | 'small' | 'normal' | 'large' | 'huge' | 'giant';
+export type Climate = 'mixed' | 'temperate' | 'arid' | 'frozen' | 'wetlands';
 export type MapType = 'dry' | 'lakes' | 'continents' | 'archipelago';
 export type GameMode = 'score' | 'domination' | 'endless';
 
@@ -46,6 +54,7 @@ export interface GameSetup {
   difficulty: Difficulty;
   mapSize: MapSize;
   mapType: MapType;
+  climate: Climate;
   players: PlayerSetup[];
 }
 
@@ -71,8 +80,8 @@ export interface Unit {
   hp: number;
   kills: number;
   veteran: boolean;
-  /** trained in a late age: +3 max health */
-  hardy?: boolean;
+  /** extra max health from tribe and age */
+  bonus?: number;
   home: number | null;
   moved: boolean;
   attacked: boolean;
@@ -106,8 +115,6 @@ export interface Player {
   alive: boolean;
   coins: number;
   techs: TechId[];
-  explored: boolean[];
-  met: number[];
   kills: number;
   peace: number[];
   offers: number[];

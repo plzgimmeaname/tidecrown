@@ -1,6 +1,6 @@
 # Tidecrown
 
-An isometric turn-based strategy game for the browser. Ten tribes, 39 techs across five branches, five ages, land and sea units, monuments and diplomacy. All art is drawn in code.
+An isometric turn-based strategy game for the browser. Twenty tribes, 58 techs across five branches, five ages, nine kinds of terrain, five climates, maps up to 30×30, land and sea units, monuments and diplomacy. All art is drawn in code.
 
 **Play:** https://plzgimmeaname.github.io/tidecrown/
 

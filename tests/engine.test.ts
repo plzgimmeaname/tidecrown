@@ -6,7 +6,7 @@ import type { GameSetup, GameState, MapType, TribeId } from '../src/engine/types
 
 const tribes = Object.keys(TRIBES) as TribeId[];
 const setup = (seed: number, mapType: MapType = 'lakes', players = 4): GameSetup => ({
-  seed, mapType, mapSize: 'small', mode: 'score', difficulty: 'normal',
+  seed, mapType, mapSize: 'small', mode: 'score', difficulty: 'normal', climate: 'mixed',
   players: Array.from({ length: players }, (_, i) => ({ tribe: tribes[(seed + i) % tribes.length]!, bot: true, name: `Bot ${i}` })),
 });
 
@@ -30,6 +30,21 @@ describe('engine', () => {
   it('generates the same map from the same seed', () => {
     expect(newGame(setup(5))).toEqual(newGame(setup(5)));
     expect(newGame(setup(5)).tiles).not.toEqual(newGame(setup(6)).tiles);
+  });
+
+  it('gives every tribe a full game on the largest map', () => {
+    for (let i = 0; i < tribes.length; i += 4) {
+      const start = newGame({ ...setup(i, 'continents'), mapSize: 'giant', climate: (['mixed', 'arid', 'frozen', 'wetlands', 'temperate'] as const)[i / 4] });
+      expect(start.size).toBe(30);
+      let s = start;
+      for (let turn = 0; turn < 24; turn++) for (const a of botTurn(s)) s = applyAction(s, a).state;
+      expect(s.cities.length).toBeGreaterThan(4);
+    }
+  }, 120000);
+
+  it('grows every new kind of terrain', () => {
+    const seen = new Set(newGame({ ...setup(3), mapSize: 'giant' }).tiles.map((t) => t.t));
+    for (const t of ['hills', 'desert', 'marsh', 'snow']) expect(seen).toContain(t);
   });
 
   it('rejects illegal actions without changing state', () => {

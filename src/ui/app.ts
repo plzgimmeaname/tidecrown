@@ -1,7 +1,7 @@
 import { botTurn } from '../engine/ai';
-import { AGES, ageOf, BUILDINGS, MONUMENTS, REWARDS, TRIBES, TURN_LIMIT, UNITS } from '../engine/data';
+import { AGES, ageOf, BUILDINGS, MONUMENTS, REWARDS, TECHS, TERRAIN_NAMES, TRIBES, TURN_LIMIT, UNITS } from '../engine/data';
 import {
-  applyAction, atPeace, incomeExtras, moveRange, attackTargets, canBuild, canCapture, canFound, canHarvest, canMend, canMonument, canRecover,
+  applyAction, atPeace, attackRange, attackOf, buildCost, harvestCost, incomeExtras, moveRange, unitCap, upgradeCost, attackTargets, canBuild, canCapture, canFound, canHarvest, canMend, canMonument, canRecover,
   canRuin, canTerraform, canTrain, cityAt, income, maxHp, monumentReady, moveTargets, newGame,
   ownerOf, preview, rewardOptions, score, trainable, unitAt, unitCount, upgradeTarget,
 } from '../engine/rules';
@@ -14,15 +14,18 @@ import { esc, options } from './dom';
 import { icon } from './icons';
 import { techTree } from './techtree';
 
-const SAVE = 'tidecrown.save';
+const SAVE = 'tidecrown.save.v2';
 const tribeIds = Object.keys(TRIBES) as TribeId[];
 const TRIBE_OPTIONS = tribeIds.map((id) => [id, TRIBES[id].name] as const);
 const RULE_FIELDS = {
-  mapSize: ['Map size', [['tiny', 'Tiny 11×11'], ['small', 'Small 13×13'], ['normal', 'Normal 16×16'], ['large', 'Large 19×19']], 'small'],
+  mapSize: ['Map size', [['tiny', 'Tiny 11×11'], ['small', 'Small 14×14'], ['normal', 'Normal 18×18'], ['large', 'Large 22×22'], ['huge', 'Huge 26×26'], ['giant', 'Giant 30×30']], 'normal'],
+  climate: ['Climate', [['mixed', 'Mixed: every terrain'], ['temperate', 'Temperate'], ['arid', 'Arid desert'], ['frozen', 'Frozen north'], ['wetlands', 'Wetlands']], 'mixed'],
   mapType: ['Terrain', [['dry', 'Dry land'], ['lakes', 'Lakes'], ['continents', 'Continents'], ['archipelago', 'Archipelago']], 'lakes'],
   mode: ['Victory', [['score', `Best score in ${TURN_LIMIT} turns`], ['domination', 'Take every capital'], ['endless', 'Last tribe standing']], 'score'],
   difficulty: ['Bot strength', [['easy', 'Easy'], ['normal', 'Normal'], ['hard', 'Hard'], ['brutal', 'Brutal']], 'normal'],
 } as const;
+
+const perkLine = (id: TribeId) => `${TRIBES[id].blurb} ${TRIBES[id].perk}. Starts with ${TECHS[TRIBES[id].tech].name}.`;
 
 const ruleSelects = () => `<div class="grid">${Object.entries(RULE_FIELDS)
   .map(([key, [label, list, value]]) => `<label>${label}<select id="${key}">${options(list as never, value as never)}</select></label>`)
@@ -106,9 +109,8 @@ export class App {
   }
 
   private backdrop() {
-    const demo = newGame({ seed: 7, mode: 'endless', difficulty: 'normal', mapSize: 'small', mapType: 'lakes', players: [
+    const demo = newGame({ seed: 7, mode: 'endless', difficulty: 'normal', mapSize: 'small', mapType: 'lakes', climate: 'mixed', players: [
       { tribe: 'corran', bot: false, name: '' }, { tribe: 'orrin', bot: true, name: '' }, { tribe: 'velmire', bot: true, name: '' }] });
-    demo.players[0]!.explored.fill(true);
     this.renderer.overlay = { selected: null, moves: [], attacks: [] };
     this.renderer.set(demo, 0);
     this.renderer.centre(Math.floor(demo.tiles.length / 2));
@@ -120,15 +122,19 @@ export class App {
       <span class="swatch" style="background:${TRIBES[tribe].color}" id="sw${i}"></span>
       <select id="kind${i}" aria-label="Player ${i + 1} type">${options([['human', 'Human'], ['bot', 'Bot'], ['none', 'Empty']] as const, kind as 'bot')}</select>
       <select id="tribe${i}" aria-label="Player ${i + 1} tribe">${options(TRIBE_OPTIONS, tribe)}</select>
-      <input id="name${i}" maxlength="16" placeholder="Player ${i + 1}" aria-label="Player ${i + 1} name"></div>`;
+      <input id="name${i}" maxlength="16" placeholder="Player ${i + 1}" aria-label="Player ${i + 1} name">
+      <small id="perk${i}" class="perk">${esc(perkLine(tribe))}</small></div>`;
+    const defaults: [string, TribeId][] = [['human', 'corran'], ['bot', 'sunscar'], ['bot', 'rimehold'], ['bot', 'fenwardens'], ['none', 'orrin'], ['none', 'quillan'], ['none', 'tharn'], ['none', 'inkspire']];
     this.screen(`<div class="card"><h2>New game</h2>
-      <p>Two or more humans take turns on this device (pass and play).</p>
-      ${seat(0, 'human', 'corran')}${seat(1, 'bot', 'tharn')}${seat(2, 'bot', 'orrin')}${seat(3, 'none', 'saltmere')}${seat(4, 'none', 'velmire')}${seat(5, 'none', 'quillan')}
+      <p>${tribeIds.length} tribes. Two or more humans take turns on this device (pass and play).</p>
+      ${defaults.map(([kind, tribe], i) => seat(i, kind, tribe)).join('')}
       ${ruleSelects()}<div class="error" id="err"></div>
       <div class="row end"><button data-do="title">Back</button><button class="primary" data-do="start">Start game</button></div></div>`, 'screen dim');
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < defaults.length; i++) {
       this.input(`tribe${i}`).addEventListener('change', (e) => {
-        document.getElementById(`sw${i}`)!.style.background = TRIBES[(e.target as HTMLSelectElement).value as TribeId].color;
+        const id = (e.target as HTMLSelectElement).value as TribeId;
+        document.getElementById(`sw${i}`)!.style.background = TRIBES[id].color;
+        document.getElementById(`perk${i}`)!.textContent = perkLine(id);
       });
     }
   }
@@ -136,12 +142,12 @@ export class App {
   private input(id: string) { return document.getElementById(id) as HTMLInputElement; }
 
   private readRules() {
-    return Object.fromEntries(Object.keys(RULE_FIELDS).map((k) => [k, this.input(k).value])) as unknown as Pick<GameSetup, 'mapSize' | 'mapType' | 'mode' | 'difficulty'>;
+    return Object.fromEntries(Object.keys(RULE_FIELDS).map((k) => [k, this.input(k).value])) as unknown as Pick<GameSetup, 'mapSize' | 'mapType' | 'climate' | 'mode' | 'difficulty'>;
   }
 
   private startLocal() {
     const players: GameSetup['players'] = [];
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 8; i++) {
       const kind = this.input(`kind${i}`).value;
       if (kind === 'none') continue;
       const tribe = this.input(`tribe${i}`).value as TribeId;
@@ -156,7 +162,8 @@ export class App {
 
   private help() {
     this.screen(`<div class="card"><h2>How to play</h2>
-      <p><b>Explore.</b> Tap one of your units, then a lit tile to move or a red tile to attack. Drag to pan, scroll or pinch to zoom.</p>
+      <p><b>Move.</b> Tap one of your units, then a lit tile to move or a red tile to attack. Drag to pan, scroll or pinch to zoom.</p>
+      <p><b>Terrain.</b> Forests, hills, marshes and snow slow you unless your tribe or research says otherwise. Hills help defence; marshes hurt it.</p>
       <p><b>Expand.</b> Start a turn on a village or enemy city and press <b>Capture</b>. Ruins hide rewards.</p>
       <p><b>Grow.</b> Inside your borders, harvest and build to add population. Each city level earns a reward and more coins.</p>
       <p><b>Research.</b> The tech tree unlocks units, buildings, sailing and peace treaties. Costs rise as you gain cities.</p>
@@ -175,7 +182,7 @@ export class App {
       <div class="row"><label>Room code<input id="ocode" maxlength="6" value="${esc(code)}" style="text-transform:uppercase"></label>
       <button class="primary" data-do="join">Join or rejoin</button></div>
       <h3>Or host a room</h3>
-      <label>Seats<select id="oseats">${options([['2', '2 players'], ['3', '3 players'], ['4', '4 players'], ['6', '6 players']] as const, '4')}</select></label>
+      <label>Seats<select id="oseats">${options([['2', '2 players'], ['3', '3 players'], ['4', '4 players'], ['6', '6 players'], ['8', '8 players']] as const, '4')}</select></label>
       ${ruleSelects()}<div class="error" id="err"></div>
       <div class="row end"><button data-do="title">Back</button><button class="primary" data-do="host">Create room</button></div></div>`, 'screen dim');
   }
@@ -337,10 +344,9 @@ export class App {
   }
 
   private sounds(events: GameEvent[]) {
-    const visible = this.state!.players[this.viewer]!.explored;
     for (const e of events) {
-      if (e.k === 'attack' && visible[e.to]) audio.play('attack');
-      else if (e.k === 'move' && visible[e.from]) audio.play('move');
+      if (e.k === 'attack') audio.play('attack');
+      else if (e.k === 'move') audio.play('move');
       else if (e.k === 'sound' && (this.myTurn() || e.name === 'over')) audio.play(e.name);
     }
   }
@@ -399,7 +405,6 @@ export class App {
   private tapTile(i: number) {
     const s = this.state;
     if (!s || this.overlayName) return;
-    if (!s.players[this.viewer]!.explored[i]) return this.select(null);
     const current = this.selected !== null && this.unitSelected ? unitAt(s, this.selected) : null;
     if (current && this.myTurn() && current.owner === this.viewer) {
       if (moveTargets(s, current).has(i)) {
@@ -519,7 +524,7 @@ export class App {
       const chip = (label: string, v: number | string) => `<span class="chip"><small>${label}</small><b>${v}</b></span>`;
       parts.push(`<div class="head">${this.portrait(u.type, u.owner, 56)}<div><h3>${def.name}${u.veteran ? ' ★' : ''} <span class="muted">· ${esc(s.players[u.owner]!.name)}</span></h3>
         <span class="bar hp"><i style="width:${(u.hp / maxHp(u)) * 100}%"></i></span>
-        <div class="row chips">${chip('HP', `${u.hp}/${maxHp(u)}`)}${chip('ATK', def.atk)}${chip('DEF', def.def)}${chip('MOVE', moveRange(s, u))}${chip('RANGE', def.range)}</div>
+        <div class="row chips">${chip('HP', `${u.hp}/${maxHp(u)}`)}${chip('ATK', attackOf(s, u))}${chip('DEF', def.def)}${chip('MOVE', moveRange(s, u))}${chip('RANGE', attackRange(s, u))}</div>
         ${u.cargo ? `<div class="muted">Carrying ${UNITS[u.cargo].name}</div>` : ''}</div></div>`);
       if (u.owner === this.viewer && s.current === this.viewer) {
         if (canCapture(s, u)) acts.push(this.button('Capture', 'Claim this place', { type: 'capture', unit: u.id }));
@@ -527,7 +532,7 @@ export class App {
         if (canFound(s, u)) acts.push(this.button('Found city', 'Settle here', { type: 'found', unit: u.id }));
         if (canMend(s, u)) acts.push(this.button('Mend allies', '+4 to neighbours', { type: 'mend', unit: u.id }));
         const up = upgradeTarget(rich, u);
-        if (up) acts.push(this.button(`Refit: ${UNITS[up].name}`, `${UNITS[up].cost} coins`, { type: 'upgrade', unit: u.id }, me.coins >= UNITS[up].cost));
+        if (up) acts.push(this.button(`Refit: ${UNITS[up].name}`, `${upgradeCost(s, me.id, up)} coins`, { type: 'upgrade', unit: u.id }, me.coins >= upgradeCost(s, me.id, up)));
         if (canRecover(s, u)) acts.push(this.button('Recover', 'Heal and wait', { type: 'recover', unit: u.id }));
         if (!u.done && !u.moved) acts.push(this.button('Disband', 'Refund half', { type: 'disband', unit: u.id }));
         const odds = attackTargets(s, u).map((to) => { const d = unitAt(s, to)!; const p = preview(s, u, d); return `${UNITS[d.type].name}: deal ${p.dmg}, take ${p.ret}`; });
@@ -536,18 +541,18 @@ export class App {
     } else {
       const owner = ownerOf(s, i);
       const title = city ? city.name : tile.village ? 'Village' : tile.ruin ? 'Ruin' : tile.monument ? MONUMENTS[tile.monument].name
-        : tile.b ? BUILDINGS[tile.b].name : { field: 'Field', forest: 'Forest', mountain: 'Mountain', shallow: 'Shallows', ocean: 'Deep ocean' }[tile.t];
+        : tile.b ? BUILDINGS[tile.b].name : TERRAIN_NAMES[tile.t];
       parts.push(`<h3>${esc(title)}${tile.r ? ` <span class="muted">· ${tile.r}</span>` : ''}${owner !== null ? ` <span class="muted">· ${esc(s.players[owner]!.name)}</span>` : ''}</h3>`);
       if (city && city.owner === this.viewer) {
-        parts.push(`<span class="bar pop"><i style="width:${(city.pop / (city.level + 1)) * 100}%"></i></span><div class="muted">Level ${city.level} · population ${city.pop}/${city.level + 1} · units ${unitCount(s, city.id)}/${city.level + 1}${city.wall ? ' · rampart' : ''}</div>`);
+        parts.push(`<span class="bar pop"><i style="width:${(city.pop / (city.level + 1)) * 100}%"></i></span><div class="muted">Level ${city.level} · population ${city.pop}/${city.level + 1} · units ${unitCount(s, city.id)}/${unitCap(s, city)}${city.wall ? ' · rampart' : ''}</div>`);
         if (s.current === this.viewer) {
           for (const kind of trainable(s, city)) acts.push(this.button(UNITS[kind].name, `${UNITS[kind].cost} coins`, { type: 'train', city: city.id, kind }, canTrain(s, city, kind)));
         }
       } else if (s.current === this.viewer) {
-        if (canHarvest(rich, i)) acts.push(this.button('Harvest', '2 coins · +1 pop', { type: 'harvest', at: i }, canHarvest(s, i)));
+        if (canHarvest(rich, i)) acts.push(this.button('Harvest', `${harvestCost(s)} coins · +1 pop`, { type: 'harvest', at: i }, canHarvest(s, i)));
         for (const kind of Object.keys(BUILDINGS) as BuildKind[]) {
           const def = BUILDINGS[kind];
-          if (canBuild(rich, i, kind)) acts.push(this.button(def.name, `${def.cost} coins${def.pop ? ` · +${def.pop} pop` : ''}`, { type: 'build', at: i, kind }, canBuild(s, i, kind)));
+          if (canBuild(rich, i, kind)) acts.push(this.button(def.name, `${buildCost(s, kind)} coins${def.pop ? ` · +${def.pop} pop` : ''}`, { type: 'build', at: i, kind }, canBuild(s, i, kind)));
         }
         const terra: [TerraKind, string, string][] = [['clear', 'Clear forest', '+2 coins'], ['burn', 'Burn forest', '5 coins · grain'], ['grow', 'Grow forest', '5 coins']];
         for (const [kind, label, sub] of terra) if (canTerraform(rich, i, kind)) acts.push(this.button(label, sub, { type: 'terraform', at: i, kind }, canTerraform(s, i, kind)));
@@ -564,7 +569,7 @@ export class App {
     const close = '<div class="row end"><button class="primary" data-do="close">Close</button></div>';
 
     if (this.overlayName === 'handoff') {
-      return wrap(`<h2>Pass the device</h2><p><b style="color:${TRIBES[me.tribe].dark}">${esc(me.name)}</b> of the ${TRIBES[me.tribe].name}, turn ${s.turn}. No peeking, everyone else.</p>
+      return wrap(`<h2>Pass the device</h2><p><b style="color:${TRIBES[me.tribe].dark}">${esc(me.name)}</b> of the ${TRIBES[me.tribe].name}, turn ${s.turn}. Your move.</p>
         <div class="row end"><button class="primary" data-do="close">I'm ready</button></div>`, false, true);
     }
     if (this.overlayName === 'end') {
@@ -580,7 +585,6 @@ export class App {
     if (this.overlayName === 'tech') return techTree(s, me, this.inspect, this.myTurn());
     if (this.overlayName === 'diplo') {
       const rows = s.players.filter((p) => p.id !== me.id).map((p) => {
-        if (!me.met.includes(p.id)) return '<div class="row"><b>Unknown tribe</b></div>';
         const peace = atPeace(s, me.id, p.id);
         const acts: string[] = [];
         if (p.alive) {

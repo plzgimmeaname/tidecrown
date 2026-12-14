@@ -76,6 +76,10 @@ const TOPS: Record<Terrain, [string, string]> = {
   field: ['#a6d577', '#7db455'],
   forest: ['#79b869', '#538f4f'],
   mountain: ['#aeb29a', '#878c7c'],
+  hills: ['#a9c96a', '#7f9d4a'],
+  desert: ['#f3d58e', '#dcae60'],
+  marsh: ['#7f9a62', '#556f4a'],
+  snow: ['#fbfdff', '#c9d9ec'],
   shallow: ['#5cc4d4', '#3299b8'],
   ocean: ['#2a75a3', '#175079'],
 };
@@ -116,6 +120,23 @@ export function ground(c: Ctx, t: Terrain, variant: number) {
     }
     if (water) {
       for (let i = 0; i < 9; i++) { const [x, y] = spot(); line(o, [x, y, x + 5 + rnd() * 6, y], 'rgba(255,255,255,.12)', 1.4); }
+    } else if (t === 'desert') {
+      for (let i = 0; i < 9; i++) {
+        const [x, y] = spot();
+        o.beginPath(); o.moveTo(x - 9, y); o.quadraticCurveTo(x, y - 4, x + 9, y);
+        o.strokeStyle = i % 2 ? 'rgba(255,245,200,.75)' : 'rgba(150,100,40,.35)'; o.lineWidth = 1.2; o.stroke();
+      }
+      for (let i = 0; i < 22; i++) { const [x, y] = spot(); disc(o, x, y, 0.8, 0.6, 'rgba(140,95,40,.45)'); }
+    } else if (t === 'snow') {
+      for (let i = 0; i < 7; i++) { const [x, y] = spot(); disc(o, x, y, 8 + rnd() * 9, 3 + rnd() * 3, 'rgba(255,255,255,.85)'); disc(o, x + 2, y + 3, 7, 2, 'rgba(130,160,200,.18)'); }
+      for (let i = 0; i < 18; i++) { const [x, y] = spot(); disc(o, x, y, 0.9, 0.7, 'rgba(120,150,190,.45)'); }
+    } else if (t === 'marsh') {
+      for (let i = 0; i < 6; i++) {
+        const [x, y] = spot();
+        disc(o, x, y, 7 + rnd() * 10, 3 + rnd() * 4, 'rgba(36,72,84,.7)', 'rgba(20,45,40,.5)', 1);
+        line(o, [x - 4, y - 1, x + 2, y - 1], 'rgba(190,230,230,.5)', 1);
+      }
+      for (let i = 0; i < 26; i++) { const [x, y] = spot(); line(o, [x, y, x + (rnd() - 0.5) * 3, y - 5 - rnd() * 4], 'rgba(45,70,30,.75)', 1); }
     } else {
       // grass tufts, pebbles and the odd flower
       const blade = t === 'mountain' ? 'rgba(80,90,70,.55)' : t === 'forest' ? 'rgba(30,80,40,.6)' : 'rgba(80,135,50,.7)';
@@ -128,6 +149,7 @@ export function ground(c: Ctx, t: Terrain, variant: number) {
         disc(o, x, y + 1, 2.4, 1.4, 'rgba(30,40,40,.25)');
         disc(o, x, y, 2, 1.3, '#c4c6bd');
       }
+      if (t === 'hills') for (let i = 0; i < 4; i++) { const [x, y] = spot(); disc(o, x, y, 9 + rnd() * 6, 4, 'rgba(230,245,170,.2)'); }
       if (t === 'field') for (let i = 0; i < 6; i++) { const [x, y] = spot(); disc(o, x, y, 1.5, 1.2, ['#fff6d8', '#ffd1e0', '#fff1a0'][i % 3]!); }
     }
     o.restore();
@@ -143,7 +165,13 @@ export function tree(c: Ctx, x: number, y: number, s: number, kind: number, sway
   disc(c, 2, 0, 12, 5, 'rgba(10,35,25,.28)');
   c.transform(1, 0, sway, 1, 0, 0);
   stamp(c, `tree-${kind}`, 36, 50, 18, 46, (o) => {
-    if (kind === 1) { // pine
+    if (kind === 3) { // snow-laden pine
+      poly(o, [-2.5, 0, -2, -10, 2, -10, 2.5, 0], '#5a3d28', INK, 0.8);
+      for (const [y0, w] of [[-7, 14], [-17, 11.5], [-27, 9]] as const) {
+        poly(o, [-w, y0, 0, y0 - 17, w, y0, 0, y0 + 3], linear(o, -w, 0, w, 0, '#5f8f84', '#2b5560'), INK, 1);
+        poly(o, [-w * 0.62, y0 - 7, 0, y0 - 17, w * 0.62, y0 - 7, w * 0.25, y0 - 5, 0, y0 - 9, -w * 0.3, y0 - 4], '#f7fbff');
+      }
+    } else if (kind === 1) { // pine
       poly(o, [-2.5, 0, -2, -10, 2, -10, 2.5, 0], '#5a3d28', INK, 0.8);
       for (const [y0, w] of [[-7, 14], [-17, 11.5], [-27, 9]] as const) {
         poly(o, [-w, y0, 0, y0 - 17, w, y0, 0, y0 + 3], linear(o, -w, 0, w, 0, '#4c9a6b', '#1f5c48'), INK, 1);
@@ -222,6 +250,37 @@ export function resource(c: Ctx, r: Resource, t: number) {
       poly(c, [x! + dx - 6 * dir, y!, x! + dx - 12 * dir, y! - 4, x! + dx - 12 * dir, y! + 4], '#a9d3e4', INK, 0.8);
       disc(c, x! + dx + 4 * dir, y! - 1, 0.9, 0.9, INK);
     }
+  } else if (r === 'spice') {
+    for (const [x, y] of [[-13, 2], [3, 8], [12, -3], [-2, -7]] as const) {
+      for (const k of [-4, 0, 4]) line(c, [x, y, x + k, y - 9 + Math.abs(k) / 2], '#4f7d3a', 2);
+      disc(c, x - 3, y - 9, 2.6, 3.6, '#e8432f', INK, 0.8);
+      disc(c, x + 3, y - 11, 2.6, 3.6, '#ff8a2b', INK, 0.8);
+    }
+  } else if (r === 'furs') {
+    const look = Math.sin(t / 1100) > 0.4 ? -2 : 2;
+    disc(c, 4, 12, 17, 4, 'rgba(60,90,130,.25)');
+    c.beginPath(); c.moveTo(-6, 6); c.quadraticCurveTo(-22, 8, -20, -6); c.quadraticCurveTo(-10, -2, -2, 0);
+    c.fillStyle = '#e8722c'; c.fill(); c.strokeStyle = INK; c.lineWidth = 0.9; c.stroke();
+    disc(c, -19, -5, 3, 4, '#fff6ea');
+    disc(c, 4, 4, 11, 7, ball(c, 4, 4, 12, '#ffa457', '#c4521a'), INK, 0.9);
+    disc(c, 14 + look, -3, 6, 5.5, '#e8722c', INK, 0.9);
+    poly(c, [9 + look, -6, 10 + look, -14, 14 + look, -8], '#e8722c', INK, 0.8);
+    poly(c, [15 + look, -8, 19 + look, -13, 19 + look, -5], '#e8722c', INK, 0.8);
+    disc(c, 17 + look, -1, 2.6, 2, '#fff6ea');
+    disc(c, 13 + look, -4, 0.9, 1, INK);
+  } else if (r === 'reeds') {
+    disc(c, 0, 6, 19, 8, '#2f5d66', INK, 0.9);
+    for (const [x, y] of [[-9, 5], [1, 2], [10, 7]] as const) {
+      disc(c, x, y, 6, 3, '#6fae55', INK, 0.8);
+      line(c, [x, y, x + Math.sin(t / 700 + x) * 1.5, y - 17], '#5f8a3a', 1.8);
+      disc(c, x + Math.sin(t / 700 + x) * 1.5, y - 19, 2.4, 5, '#8a5430', INK, 0.8);
+    }
+    disc(c, -3, 9, 3, 2, '#ffd1e0', INK, 0.6);
+  } else if (r === 'stone') {
+    for (const [x, y, s] of [[-12, 4, 1.1], [6, 9, 1], [11, -5, 0.85], [-4, -6, 0.75]] as const) {
+      poly(c, [x - 9 * s, y, x - 6 * s, y - 9 * s, x + 2 * s, y - 11 * s, x + 9 * s, y - 4 * s, x + 7 * s, y + 3 * s, x - 3 * s, y + 5 * s], linear(c, x - 9 * s, y - 11 * s, x + 9 * s, y + 5 * s, '#e9ebf2', '#878da3'), INK, 1);
+      line(c, [x - 4 * s, y - 7 * s, x + 2 * s, y - 2 * s], 'rgba(20,35,58,.35)', 0.8);
+    }
   } else if (r === 'pearls') {
     disc(c, 0, 5, 16, 8, ball(c, 0, 5, 16, '#dca6c8', '#8d5580'), INK);
     for (let i = -3; i <= 3; i++) line(c, [0, 12, i * 4.5, 1 + Math.abs(i)], 'rgba(60,20,60,.3)', 0.8);
@@ -229,6 +288,47 @@ export function resource(c: Ctx, r: Resource, t: number) {
     const glint = Math.max(0, Math.sin(t / 420));
     line(c, [-5, -6, 1, -6], `rgba(255,255,255,${glint})`, 1);
     line(c, [-2, -9, -2, -3], `rgba(255,255,255,${glint})`, 1);
+  }
+}
+
+/** Terrain that stands up off the ground: hills, cacti, reeds and drifts. */
+export function feature(c: Ctx, t: Terrain, variant: number, busy: boolean, time: number) {
+  if (t === 'hills') {
+    stamp(c, `hill-${variant}`, TW, 80, TW / 2, 52, (o) => {
+      for (const [x, y, w, h] of [[-22, 0, 27, 25 + variant * 2], [22, 3, 24, 19], [1, 15, 23, 15]] as const) {
+        disc(o, x + 4, y + 3, w, 7, 'rgba(30,50,30,.22)');
+        o.beginPath(); o.moveTo(x - w, y); o.bezierCurveTo(x - w * 0.55, y - h * 1.35, x + w * 0.55, y - h * 1.35, x + w, y); o.quadraticCurveTo(x, y + 9, x - w, y);
+        o.fillStyle = linear(o, x - w, y - h, x + w, y, '#bddc78', '#5f8338'); o.fill(); o.strokeStyle = INK; o.lineWidth = 1.1; o.stroke();
+        line(o, [x - w * 0.5, y - h * 0.62, x - w * 0.1, y - h * 0.9], 'rgba(255,255,210,.55)', 2);
+        for (let i = 0; i < 4; i++) line(o, [x - w * 0.4 + i * 8, y - 4 - (i % 2) * 5, x - w * 0.4 + i * 8 + 1, y - 8 - (i % 2) * 5], 'rgba(60,95,35,.7)', 1);
+      }
+    });
+  } else if (t === 'desert' && !busy && variant !== 1) {
+    stamp(c, `cactus-${variant}`, 80, 70, 40, 52, (o) => {
+      const x = variant % 2 ? -18 : 20;
+      disc(o, x + 3, 7, 11, 4, 'rgba(90,60,20,.28)');
+      line(o, [x, 6, x, -24], INK, 9);
+      line(o, [x, -6, x - 9, -8, x - 9, -16], INK, 7);
+      line(o, [x, -12, x + 9, -14, x + 9, -22], INK, 7);
+      line(o, [x, 6, x, -24], '#4f9a5c', 6.5);
+      line(o, [x, -6, x - 9, -8, x - 9, -16], '#4f9a5c', 4.5);
+      line(o, [x, -12, x + 9, -14, x + 9, -22], '#4f9a5c', 4.5);
+      line(o, [x - 1.5, 3, x - 1.5, -22], 'rgba(200,255,200,.45)', 1.2);
+      disc(o, x, -26, 3, 2.4, '#ff7a93', INK, 0.8);
+    });
+  } else if (t === 'marsh') {
+    const sway = Math.sin(time / 800 + variant) * 2;
+    for (const [x, y] of busy ? [[-34, 0], [33, 3]] : [[-30, 1], [28, 5], [-4, -16], [8, 17]]) {
+      for (let i = -2; i <= 2; i++) line(c, [x! + i * 3, y!, x! + i * 4 + sway, y! - 14 - (2 - Math.abs(i)) * 4], '#51702f', 1.5);
+      disc(c, x! + sway, y! - 22, 2.2, 5, '#7a4a2a', INK, 0.7);
+    }
+  } else if (t === 'snow' && !busy) {
+    stamp(c, `drift-${variant}`, TW, 60, TW / 2, 36, (o) => {
+      for (const [x, y, w] of [[-20, -2, 17], [18, 8, 13]] as const) {
+        o.beginPath(); o.moveTo(x - w, y); o.quadraticCurveTo(x - 2, y - 13 - variant, x + w, y); o.quadraticCurveTo(x, y + 5, x - w, y);
+        o.fillStyle = linear(o, x, y - 10, x, y + 3, '#ffffff', '#bccfe8'); o.fill(); o.strokeStyle = 'rgba(20,35,58,.45)'; o.lineWidth = 0.9; o.stroke();
+      }
+    });
   }
 }
 
@@ -427,6 +527,51 @@ export function building(c: Ctx, b: Building, color: string, dark: string, t: nu
       disc(c, 0, -45 + Math.sin(t / 600) * 2, 10, 11, 'rgba(143,240,255,.25)');
       disc(c, 0, -45 + Math.sin(t / 600) * 2, 4, 5.5, '#bff8ff', '#2a8fa8', 1);
       break;
+    case 'orchard':
+      for (const [x, y] of [[-22, 2], [0, -8], [22, 2], [-10, 13], [13, 14]] as const) {
+        line(c, [x, y, x, y - 9], '#6a472e', 3);
+        disc(c, x, y - 15, 10, 9, ball(c, x, y - 15, 10, '#86cf6a', '#2f6e3a'), INK, 0.9);
+        for (const [dx, dy] of [[-4, -16], [3, -18], [1, -11]] as const) disc(c, x + dx, y + dy, 2, 2, '#ff5a4a', INK, 0.5);
+      }
+      break;
+    case 'plantation':
+      for (let i = -2; i <= 2; i++) {
+        line(c, [-28 + i * 7, i * 4 + 4, 10 + i * 7, -15 + i * 4], '#a5683a', 5);
+        for (let k = 0; k < 5; k++) disc(c, -24 + i * 7 + k * 8, i * 4 + 1 - k * 4 + Math.sin(t / 600 + k + i) * 0.6, 3, 3.5, k % 2 ? '#e8432f' : '#ff9a2b', INK, 0.5);
+      }
+      house(c, 20, 17, 10, 10, color, dark);
+      break;
+    case 'stiltFarm':
+      for (const [x, y] of [[-20, 6], [-4, 14], [12, 6], [-4, -2]] as const) line(c, [x, y, x, y + 10], '#5d3f2b', 3);
+      poly(c, [-24, 4, -4, -7, 16, 4, -4, 15], '#c49a6a', INK, 1);
+      house(c, -4, 6, 11, 11, color, dark);
+      for (const x of [20, 27, -31]) for (let k = -1; k <= 1; k++) { line(c, [x + k * 3, 10, x + k * 4 + Math.sin(t / 700 + x), -6], '#7ea63c', 1.6); disc(c, x + k * 4 + Math.sin(t / 700 + x), -7, 2, 3.4, '#e6c956', INK, 0.5); }
+      break;
+    case 'trapperPost':
+      poly(c, [-22, 12, -8, -22, 8, 16], linear(c, -22, -22, 8, 16, '#d9b581', '#8a5f3c'), INK, 1.2);
+      poly(c, [-10, 14, -8, -2, -1, 15], '#3a2416');
+      line(c, [-12, -19, -5, -28], '#5d3f2b', 2);
+      line(c, [12, 12, 12, -10, 28, -3, 28, 18], '#6a472e', 2.6);
+      for (const x of [16, 23]) disc(c, x, x === 16 ? -2 : 1, 3.4, 8, '#b9774a', INK, 0.8);
+      smoke(c, -8, -26, t, 0.2);
+      break;
+    case 'quarry':
+      poly(c, [-26, 2, -4, -10, 22, 2, -2, 18], '#8d93a8', INK, 1);
+      poly(c, [-20, 3, -4, -5, 16, 3, -2, 13], '#6b7086');
+      for (const [x, y] of [[-20, 12], [-10, 17], [-15, 6]] as const) poly(c, [x - 7, y, x, y - 4, x + 7, y, x + 7, y + 5, x, y + 9, x - 7, y + 5], '#d9dce6', INK, 0.9);
+      line(c, [18, 6, 18, -26], '#6a472e', 3);
+      line(c, [18, -26, -4, -20], '#6a472e', 2.6);
+      line(c, [-4, -20, -4, -8 + Math.sin(t / 600) * 4], '#3a2c28', 1);
+      poly(c, [-9, -8 + Math.sin(t / 600) * 4, 1, -8 + Math.sin(t / 600) * 4, 1, -1 + Math.sin(t / 600) * 4, -9, -1 + Math.sin(t / 600) * 4], '#c9cedd', INK, 0.9);
+      break;
+    case 'fishery':
+      for (const [x, y] of [[-24, 4], [-6, 13], [20, 3]] as const) line(c, [x, y, x, y + 9], '#5d3f2b', 2.6);
+      poly(c, [-26, 2, -8, -7, 24, 1, -5, 14], '#c49a6a', INK, 1);
+      line(c, [-18, 1, -18, -18, 8, -6, 8, 6], '#6a472e', 2.4);
+      for (let i = 0; i < 4; i++) line(c, [-16 + i * 6, -16 + i * 3, -16 + i * 6, -3 + i * 2], 'rgba(235,245,255,.8)', 0.8);
+      for (const x of [-12, -2]) disc(c, x, x === -12 ? -10 : -5, 2.4, 5, '#cfe9f2', INK, 0.7);
+      for (const x of [22, -30]) disc(c, x, 14 + Math.sin(t / 500 + x) * 1.5, 4, 2.6, '#ff8b5a', INK, 0.8);
+      break;
     case 'library':
       house(c, -3, 14, 22, 20, color, dark);
       for (const x of [3, 9, 15]) line(c, [x, 12 - x * 0.5, x, -7 - x * 0.5], '#fdf6e0', 2.6);
@@ -459,8 +604,8 @@ export function monument(c: Ctx, m: Monument, color: string, dark: string, t: nu
 
 // ---------- units ----------
 export interface Pose { t: number; seed: number; walking: boolean; facing: 1 | -1; swing: number }
-const NAVAL: UnitType[] = ['ferry', 'skiff', 'dreadhull', 'reedSkiff'];
-const MOUNTED: UnitType[] = ['outrider', 'steppeRunner', 'lancer', 'warden'];
+const NAVAL: UnitType[] = ['ferry', 'skiff', 'dreadhull', 'reedSkiff', 'corsair'];
+const MOUNTED: UnitType[] = ['outrider', 'steppeRunner', 'lancer', 'warden', 'sandrider'];
 
 /** `swing` runs 0..1 while attacking and tilts the weapon arm. */
 export function unit(c: Ctx, type: UnitType, color: string, dark: string, pose: Pose) {
@@ -488,7 +633,7 @@ export function unit(c: Ctx, type: UnitType, color: string, dark: string, pose: 
   const armour = type === 'colossus' ? '#a5aec4' : type === 'shade' ? '#3b3457' : color;
   const shade = type === 'colossus' ? '#6f7790' : type === 'shade' ? '#231f38' : dark;
   // cape behind
-  if (['blademaster', 'lancer', 'warden', 'lightbearer', 'paragon'].includes(type)) {
+  if (['blademaster', 'lancer', 'warden', 'lightbearer', 'paragon', 'frostguard', 'ironclad'].includes(type)) {
     const flap = Math.sin(t / 200 + seed) * 2 + (walking ? -4 : 0);
     poly(c, [-6, -19, 6, -19, -2, 4, -15 + flap, 2], shade, INK, 1);
   }
@@ -502,7 +647,7 @@ export function unit(c: Ctx, type: UnitType, color: string, dark: string, pose: 
   c.strokeStyle = INK; c.lineWidth = 1.5; c.stroke();
   line(c, [-10, -3, 0, -1, 10, -3], '#5d3f2b', 3);
   disc(c, 0, -1.5, 2, 2, '#ffd766', INK, 0.7);
-  if (['blademaster', 'warden', 'lancer', 'shieldbearer', 'stonebrand', 'grenadier'].includes(type)) {
+  if (['blademaster', 'warden', 'lancer', 'shieldbearer', 'stonebrand', 'grenadier', 'ironclad'].includes(type)) {
     disc(c, -8, -16, 4.5, 3.5, ball(c, -8, -16, 5, '#f4f7fd', '#8e99ae'), INK, 0.9);
     disc(c, 8, -16, 4.5, 3.5, ball(c, 8, -16, 5, '#f4f7fd', '#8e99ae'), INK, 0.9);
   }
@@ -552,6 +697,44 @@ function outfit(c: Ctx, type: UnitType, color: string, dark: string, t: number, 
   const shaft = (top: number) => line(c, [13, 6, 13, top], '#8a5f3c', 2.6);
   const tip = (x: number, y: number) => poly(c, [x, y - 10, x - 4, y, x, y + 2, x + 4, y], '#eef3fa', INK, 0.9);
   switch (type) {
+    case 'sandrider':
+      poly(c, [-11, -28, -9, -38, 0, -42, 9, -38, 11, -28, 6, -33, -6, -33], '#fbf0d0', INK, 1.2);
+      poly(c, [-10, -30, -18, -18, -9, -23], '#fbf0d0', INK, 1);
+      line(c, [-8, -36, 8, -36], '#c0442c', 2.6);
+      arm(() => { c.beginPath(); c.moveTo(13, -8); c.quadraticCurveTo(34, -18, 30, -36); c.strokeStyle = INK; c.lineWidth = 6.5; c.stroke(); c.strokeStyle = '#ffe9a8'; c.lineWidth = 4; c.stroke(); });
+      break;
+    case 'frostguard':
+      for (const x of [-9, -3, 3, 9]) disc(c, x, -33 - (Math.abs(x) < 5 ? 3 : 0), 4.5, 4.5, '#f6f9ff', INK, 0.9);
+      arm(() => { shaft(-34); poly(c, [13, -46, 8, -36, 13, -32, 18, -36], '#bfeaff', INK, 0.9); });
+      poly(c, [-19, -17, -5, -17, -5, -2, -12, 7, -19, -2], linear(c, -19, -17, -5, 7, '#e6f6ff', '#7fb0d0'), INK, 1.5);
+      line(c, [-12, -13, -12, 0], color, 2.6);
+      break;
+    case 'mirestalker':
+      for (let i = -3; i <= 3; i++) line(c, [i * 3, -33, i * 4.6, -26 + Math.abs(i)], i % 2 ? '#5f7f2e' : '#88a845', 3);
+      disc(c, 0, -35, 9, 5, '#6f8f38', INK, 1.1);
+      for (let i = -2; i <= 2; i++) line(c, [i * 4, -10, i * 5, 4], '#5f7f2e', 2);
+      arm(() => { line(c, [6, -6, 30, -26], '#7a5536', 3.4); disc(c, 31, -27, 2.4, 2.4, '#7ce08a', INK, 0.8); });
+      break;
+    case 'slinger':
+      hat('#8aa83e');
+      disc(c, -12, -3, 6, 7, '#b98a58', INK, 1);
+      for (const [x, y] of [[-14, -6], [-10, -4]] as const) disc(c, x, y, 2, 2, '#d9dce6', INK, 0.6);
+      arm(() => {
+        const a = swing * Math.PI * 4 - 1.2;
+        const x = 14 + Math.cos(a) * 14;
+        const y = -24 + Math.sin(a) * 9;
+        line(c, [13, -8, x, y], '#e8d8ac', 1.6);
+        disc(c, x, y, 3.6, 3.6, '#c4c9d8', INK, 1);
+      }, 0.5);
+      break;
+    case 'ironclad':
+      poly(c, [-11, -22, -11, -38, -4, -42, 4, -42, 11, -38, 11, -22], linear(c, -11, -42, 11, -22, '#dfe5f2', '#69748c'), INK, 1.4);
+      line(c, [-8, -29, 8, -29], INK, 2.4);
+      poly(c, [-2, -42, 0, -50, 2, -42], color, INK, 0.9);
+      poly(c, [-19, -18, -2, -18, -2, 1, -10, 10, -19, 1], linear(c, -19, -18, -2, 10, '#aab4c8', '#4f586e'), INK, 1.8);
+      disc(c, -10.5, -6, 3.4, 3.4, color, INK, 0.9);
+      arm(() => { line(c, [13, -4, 19, -28], '#6a472e', 3.4); poly(c, [10, -36, 28, -32, 26, -22, 9, -26], linear(c, 9, -36, 28, -22, '#eef3fa', '#7b869e'), INK, 1.2); });
+      break;
     case 'militia':
     case 'tideguard':
       hat(dark);
@@ -691,7 +874,7 @@ function ship(c: Ctx, type: UnitType, color: string, dark: string, t: number, se
   }
   c.rotate(rock);
   c.scale(k, k);
-  const hull = type === 'reedSkiff' ? ['#e3c879', '#98793a'] : type === 'dreadhull' ? ['#6d5a55', '#37282a'] : ['#b9834f', '#6f4a2d'];
+  const hull = type === 'corsair' ? ['#4a4f5e', '#1f2330'] : type === 'reedSkiff' ? ['#e3c879', '#98793a'] : type === 'dreadhull' ? ['#6d5a55', '#37282a'] : ['#b9834f', '#6f4a2d'];
   c.beginPath();
   c.moveTo(-32, -8); c.lineTo(32, -10); c.quadraticCurveTo(27, 8, 16, 11); c.lineTo(-18, 11); c.quadraticCurveTo(-28, 7, -32, -8); c.closePath();
   c.fillStyle = linear(c, 0, -10, 0, 11, hull[0]!, hull[1]!); c.fill(); c.strokeStyle = INK; c.lineWidth = 1.6; c.stroke();
@@ -707,7 +890,8 @@ function ship(c: Ctx, type: UnitType, color: string, dark: string, t: number, se
     c.beginPath(); c.moveTo(-3, -44); c.quadraticCurveTo(-24 + puff, -30, -20, -16); c.lineTo(-3, -16); c.closePath();
     c.fillStyle = '#fbf2da'; c.fill(); c.stroke();
   }
-  flag(c, 0, -48, 9, color, t);
+  flag(c, 0, -48, 9, type === 'corsair' ? '#1f2330' : color, t);
+  if (type === 'corsair') { disc(c, 12, -30, 4.5, 4.5, '#fbf2da', INK, 0.8); for (const x of [10.5, 13.5]) disc(c, x, -30, 1, 1.2, INK); }
   if (type === 'ferry' || type === 'skiff') for (const x of [-20, -11]) { disc(c, x, -14, 5, 5, '#f4cca2', INK, 1); poly(c, [x - 5, -16, x, -21, x + 5, -16], dark, INK, 0.8); }
 }
 

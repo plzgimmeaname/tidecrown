@@ -1,5 +1,5 @@
 import { BUILDINGS, MONUMENTS, TECHS, UNITS } from './data';
-import { around, dist } from './mapgen';
+import { dist } from './mapgen';
 import {
   applyAction, atPeace, attackTargets, canBuild, canCapture, canFound, canHarvest, canMend, canMonument,
   canRecover, canResearch, canRuin, canTrain, cityById, defenceBonus, maxHp, moveTargets, preview, rewardOptions,
@@ -7,12 +7,12 @@ import {
 } from './rules';
 import type { Action, BuildKind, GameState, Monument, TechId, Unit } from './types';
 
-/** Greedy opponent. Deterministic, and only reasons about tiles it has explored. */
+/** Greedy opponent. Deterministic. */
 export function chooseAction(s: GameState): Action {
   const me = s.players[s.current]!;
   const mine = s.cities.filter((c) => c.owner === me.id);
   const units = s.units.filter((u) => u.owner === me.id);
-  const foes = s.units.filter((u) => u.owner !== me.id && !atPeace(s, me.id, u.owner) && me.explored[u.at]);
+  const foes = s.units.filter((u) => u.owner !== me.id && !atPeace(s, me.id, u.owner));
   const threatened = (at: number) => foes.some((f) => dist(f.at, at, s.size) <= 3);
 
   for (const c of mine) {
@@ -89,7 +89,7 @@ export function chooseAction(s: GameState): Action {
   }
   for (let at = 0; at < s.tiles.length; at++) {
     if (canHarvest(s, at)) return { type: 'harvest', at };
-    for (const kind of ['farm', 'mine', 'pearlBed', 'lumberCamp', 'granary', 'sawmill', 'forge', 'market', 'library', 'shrine'] as BuildKind[]) {
+    for (const kind of ['farm', 'orchard', 'plantation', 'stiltFarm', 'trapperPost', 'quarry', 'mine', 'pearlBed', 'fishery', 'lumberCamp', 'granary', 'sawmill', 'forge', 'market', 'library', 'shrine'] as BuildKind[]) {
       if (BUILDINGS[kind] && canBuild(s, at, kind)) return { type: 'build', at, kind };
     }
   }
@@ -101,11 +101,15 @@ export function chooseAction(s: GameState): Action {
     const base: Partial<Record<TechId, number>> = {
       foraging: res('berries') * 3, trapping: res('game') * 3, netting: res('shoals') * 3,
       cultivation: res('grain') * 4, mining: res('ore') * 4, pearling: res('pearls') * 4,
-      delving: 3, saddlery: 4, woodcraft: 5, fortification: 3, smelting: 4, lancecraft: 4,
+      herbalism: res('reeds') * 3 + 1, delving: 3, saddlery: 4, woodcraft: 5, fortification: 3, smelting: 4, lancecraft: 4,
       sailing: count((i) => s.tiles[i]!.t === 'shallow') ? 3 : 0, envoys: 2,
       irrigation: count((i) => s.tiles[i]!.b === 'farm') * 4, deepmining: count((i) => s.tiles[i]!.b === 'mine') * 4,
       stewardship: count((i) => s.tiles[i]!.t === 'forest') * 2, fletching: 6, blastworks: 8, chivalry: 9, sovereignty: 20,
-      masonry: 5, medicine: 5, scholarship: 6, banking: me.coins > 20 ? 10 : 3, logistics: 4, trade: 4,
+      masonry: 5,
+      husbandry: res('spice') * 3 + 3, orchards: res('berries') * 3, spicecraft: res('spice') * 4,
+      drainage: res('reeds') * 4, furtrade: res('furs') * 5, quarrying: res('stone') * 5, aquaculture: res('shoals') * 4,
+      mountaineering: 4, forestry: 4, lighthouses: 3, taxation: 6, caravans: 5, drill: 5, tracking: 3, engineering: 6,
+      admiralty: 3, festivals: 4, shipwrights: 2, wayfinding: 2, medicine: 5, scholarship: 6, banking: me.coins > 20 ? 10 : 3, logistics: 4, trade: 4,
     };
     return (base[t] ?? 1) / TECHS[t].tier;
   };
@@ -129,13 +133,12 @@ function pickGoal(s: GameState, u: Unit, claimed: Set<number>): number | null {
   const home = s.cities.find((c) => c.at === u.at && c.owner === me.id);
   if (home && s.units.some((f) => f.owner !== me.id && !atPeace(s, me.id, f.owner) && dist(f.at, u.at, s.size) <= 2)) return u.at;
   s.tiles.forEach((t, i) => {
-    if (!me.explored[i]) return;
-    if (t.village && !naval) consider(i, -3);
+    if (naval) return;
+    if (t.village) consider(i, -3);
     else if (t.ruin) consider(i, -1);
-    else if (around(i, 1, s.size).some((j) => !me.explored[j])) consider(i, 3);
   });
-  for (const c of s.cities) if (me.explored[c.at] && c.owner !== me.id && !atPeace(s, me.id, c.owner)) consider(c.at, -1);
-  for (const f of s.units) if (f.owner !== me.id && me.explored[f.at] && !atPeace(s, me.id, f.owner)) consider(f.at, 0);
+  for (const c of s.cities) if (c.owner !== me.id && !atPeace(s, me.id, c.owner)) consider(c.at, -1);
+  for (const f of s.units) if (f.owner !== me.id && !atPeace(s, me.id, f.owner)) consider(f.at, 0);
   return goal;
 }
 
@@ -144,8 +147,8 @@ export function botTurn(state: GameState): Action[] {
   const actions: Action[] = [];
   let s = state;
   const player = s.current;
-  for (let i = 0; i < 200 && !s.over && s.current === player; i++) {
-    let action = i === 199 ? ({ type: 'endTurn' } as Action) : chooseAction(s);
+  for (let i = 0; i < 400 && !s.over && s.current === player; i++) {
+    let action = i === 399 ? ({ type: 'endTurn' } as Action) : chooseAction(s);
     try {
       s = applyAction(s, action).state;
     } catch {

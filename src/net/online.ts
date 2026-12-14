@@ -2,7 +2,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInAnonymously } from 'firebase/auth';
 import { collection, doc, getDoc, getFirestore, onSnapshot, runTransaction, setDoc, updateDoc } from 'firebase/firestore';
-import type { Action, Difficulty, GameMode, GameSetup, MapSize, MapType, TribeId } from '../engine/types';
+import type { Action, Climate, Difficulty, GameMode, GameSetup, MapSize, MapType, TribeId } from '../engine/types';
 
 // Public web identifiers; access is controlled by firestore.rules.
 const app = initializeApp({
@@ -15,7 +15,7 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 
 export interface Seat { kind: 'open' | 'human' | 'bot'; uid: string; name: string; tribe: TribeId }
-export interface RoomOptions { mode: GameMode; difficulty: Difficulty; mapSize: MapSize; mapType: MapType; seed: number }
+export interface RoomOptions { mode: GameMode; difficulty: Difficulty; mapSize: MapSize; mapType: MapType; climate: Climate; seed: number }
 export interface Room { host: string; members: string[]; status: 'lobby' | 'playing'; options: RoomOptions; seats: Seat[] }
 export interface Move { uid: string; seq: number; seat: number; actions: Action[] }
 
