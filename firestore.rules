@@ -1,0 +1,44 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /rooms/{code} {
+      function signedIn() { return request.auth != null; }
+      function room() { return get(/databases/$(database)/documents/rooms/$(code)).data; }
+
+      // Rooms can be opened by code but never listed.
+      allow get: if signedIn();
+      allow create: if signedIn()
+        && code.matches('^[A-Z2-9]{6}$')
+        && request.resource.data.host == request.auth.uid
+        && request.resource.data.members == [request.auth.uid]
+        && request.resource.data.status == 'lobby';
+
+      // In the lobby: the host may change anything; others may only take a seat.
+      allow update: if signedIn() && resource.data.status == 'lobby' && (
+        (resource.data.host == request.auth.uid && request.resource.data.host == request.auth.uid)
+        || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seats', 'members'])
+          && request.resource.data.members.hasAll(resource.data.members)
+          && request.resource.data.members.hasOnly(resource.data.members.concat([request.auth.uid]))
+          && request.resource.data.seats.size() == resource.data.seats.size()
+        )
+      );
+
+      // The move log is append-only and strictly sequential.
+      match /moves/{seq} {
+        allow read: if signedIn();
+        allow create: if signedIn()
+          && room().status == 'playing'
+          && request.auth.uid in room().members
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['uid', 'seq', 'seat', 'actions'])
+          && request.resource.data.seq is int
+          && seq == string(request.resource.data.seq)
+          && (request.resource.data.seq == 0
+              || exists(/databases/$(database)/documents/rooms/$(code)/moves/$(string(request.resource.data.seq - 1))))
+          && request.resource.data.actions is string
+          && request.resource.data.actions.size() < 60000;
+      }
+    }
+  }
+}
